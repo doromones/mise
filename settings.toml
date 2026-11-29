@@ -2109,6 +2109,12 @@ A tool named on the command line (`mise install node@22`, `mise use node@22`)
 or in a `MISE_<TOOL>_VERSION` variable installs into the current project.
 Tools declared in the global or system config keep installing into the user's
 data directory. Add `.mise/installs/` to the project's `.gitignore`.
+
+Only a trusted project gets its own installs (see [`mise trust`](/cli/trust.html)):
+a repository can commit files under `.mise/installs`, so for config mise has not
+been told to trust, such as a `.tool-versions` file, tools keep installing into
+the user's data directory. The setting is ignored with
+`install_layout = "identity"`.
 """
 enum = [
   { value = "user", description = "install into the user's data directory, shared by every project" },

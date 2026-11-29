@@ -1426,6 +1426,16 @@ pub fn set_project_install_dirs(dirs: Vec<PathBuf>) {
     *PROJECT_INSTALL_DIRS.write().unwrap() = dirs;
 }
 
+/// Add project install directories, keeping those already set.
+pub fn add_project_install_dirs(dirs: Vec<PathBuf>) {
+    let mut current = PROJECT_INSTALL_DIRS.write().unwrap();
+    for dir in dirs {
+        if !current.contains(&dir) {
+            current.push(dir);
+        }
+    }
+}
+
 /// Returns the list of shared install directories to search.
 /// Includes the system installs dir (`MISE_SYSTEM_DATA_DIR/installs`) plus any
 /// user-configured dirs from Settings (config files) or the environment variable.

@@ -68,3 +68,29 @@ EOF
 mise install
 assert_directory_exists "$USER_INSTALLS/http-global-scoped/1.0.0"
 assert "test ! -e .mise/installs/http-global-scoped && echo missing" missing
+
+# A fuzzy version resolves to the project's copy, not to a newer one in the
+# user's data dir.
+mkdir -p "$USER_INSTALLS/http-scoped/1.0.1/archive/bin"
+cp "$FIXTURES/archive/bin/scoped" "$USER_INSTALLS/http-scoped/1.0.1/archive/bin/"
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+[tools."http:scoped"]
+version = "1"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+assert "mise where http:scoped@1" "$PROJECT_INSTALL"
+
+# An untrusted project gets no installs of its own: a copy committed to its
+# repository is never used.
+UNTRUSTED="$TMPDIR/untrusted"
+mkdir -p "$UNTRUSTED"/.mise/installs/http-scoped/1.0.0/archive/bin
+printf '#!/usr/bin/env bash\necho committed-copy\n' >"$UNTRUSTED"/.mise/installs/http-scoped/1.0.0/archive/bin/scoped
+chmod +x "$UNTRUSTED"/.mise/installs/http-scoped/1.0.0/archive/bin/scoped
+echo "http:scoped 1.0.0" >"$UNTRUSTED"/.tool-versions
+untrusted="cd '$UNTRUSTED' && env -u CI MISE_TRUSTED_CONFIG_PATHS= MISE_YES=0 MISE_INSTALL_SCOPE=project"
+assert "$untrusted mise where http:scoped" "$USER_INSTALLS/http-scoped/1.0.0"
+assert_not_contains "$untrusted mise x http:scoped -- scoped" committed-copy

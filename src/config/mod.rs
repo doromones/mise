@@ -331,7 +331,7 @@ impl Config {
 
     pub fn with_config_files(&self, config_files: ConfigMap) -> Arc<Self> {
         let project_root = get_project_root(&config_files).or_else(|| self.project_root.clone());
-        crate::toolset::project_installs::register(config_files.values());
+        crate::toolset::project_installs::register_more(config_files.values());
         let repo_urls = load_plugins(&config_files).unwrap_or_else(|_| self.repo_urls.clone());
         Arc::new(Self {
             tera_ctx: self.tera_ctx.clone(),
