@@ -214,6 +214,10 @@ impl GoPlugin {
         if settings.go.set_gopath {
             set("GOPATH", self.gopath(tv));
         }
+        map.extend(crate::toolset::project_packages::env(
+            crate::toolset::project_packages::Kind::Go,
+            tv,
+        ));
         Ok(map)
     }
 }
@@ -358,7 +362,12 @@ impl Backend for GoPlugin {
             return Ok(vec![]);
         }
         // goroot/bin must always be included, irrespective of MISE_GO_SET_GOROOT
-        Ok(vec![self.gobin(tv)])
+        let mut paths = vec![self.gobin(tv)];
+        paths.extend(crate::toolset::project_packages::bin_paths(
+            crate::toolset::project_packages::Kind::Go,
+            tv,
+        ));
+        Ok(paths)
     }
 
     async fn exec_env(

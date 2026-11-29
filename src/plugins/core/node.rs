@@ -813,13 +813,36 @@ impl Backend for NodePlugin {
         Ok(tv)
     }
 
-    #[cfg(windows)]
     async fn list_bin_paths(
         &self,
         _config: &Arc<Config>,
         tv: &ToolVersion,
     ) -> eyre::Result<Vec<PathBuf>> {
-        Ok(vec![tv.install_path()])
+        if let ToolRequest::System { .. } = tv.request {
+            return Ok(vec![]);
+        }
+        let mut paths = if cfg!(windows) {
+            vec![tv.install_path()]
+        } else {
+            vec![tv.runtime_path().join("bin")]
+        };
+        paths.extend(crate::toolset::project_packages::bin_paths(
+            crate::toolset::project_packages::Kind::Node,
+            tv,
+        ));
+        Ok(paths)
+    }
+
+    async fn exec_env(
+        &self,
+        _config: &Arc<Config>,
+        _ts: &crate::toolset::Toolset,
+        tv: &ToolVersion,
+    ) -> eyre::Result<BTreeMap<String, String>> {
+        Ok(crate::toolset::project_packages::env(
+            crate::toolset::project_packages::Kind::Node,
+            tv,
+        ))
     }
 
     fn get_remote_version_cache(&self) -> Arc<Mutex<VersionCacheManager>> {

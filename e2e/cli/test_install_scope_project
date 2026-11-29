@@ -43,7 +43,7 @@ mise install
 PROJECT_DIR="$(echo "$PROJECTS/$(basename "$PWD")"-*)"
 PROJECT_INSTALL="$PROJECT_DIR/installs/http-scoped/1.0.0"
 assert_directory_exists "$PROJECT_INSTALL"
-assert "cat '$PROJECT_DIR/root'" "$(pwd -P)"
+assert_contains "cat '$PROJECT_DIR/project.toml'" "$(pwd -P)"
 assert "test ! -e .mise && echo missing" missing
 assert "mise where http:scoped" "$PROJECT_INSTALL"
 assert_contains "mise x -- scoped" scoped-ok
@@ -89,22 +89,28 @@ bin_path = "archive/bin"
 EOF
 assert "mise where http:scoped@1" "$PROJECT_INSTALL"
 
-# Another project gets a directory of its own; once that project is gone,
-# prune removes its installs and keeps this project's.
+# Another project gets a directory of its own. A reshim from elsewhere keeps the
+# shims of tools installed only in a project; once the project is gone, prune
+# names it and `mise projects prune` removes it.
 OTHER="$TMPDIR/other"
 mkdir -p "$OTHER"
 cat >"$OTHER/mise.toml" <<EOF
 [settings]
 install_scope = "project"
 
-$TOOL
+[tools."http:other-only"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
 EOF
 mise -C "$OTHER" install
 OTHER_DIR="$(echo "$PROJECTS/other"-*)"
-assert_directory_exists "$OTHER_DIR/installs/http-scoped/1.0.0"
+assert_directory_exists "$OTHER_DIR/installs/http-other-only/1.0.0"
+mise reshim
+assert "test -e '$MISE_DATA_DIR/shims/scoped' && echo kept" kept
 rm -rf "$OTHER"
-assert_contains "mise prune --configs --dry-run 2>&1" "$(basename "$OTHER_DIR")"
+assert_contains "mise prune --configs 2>&1" "$(basename "$OTHER_DIR")"
 assert_directory_exists "$OTHER_DIR"
-mise prune --configs
+mise projects prune --yes
 assert "test ! -e '$OTHER_DIR' && echo removed" removed
 assert_directory_exists "$PROJECT_INSTALL"

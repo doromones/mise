@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# install_scope = "packages" keeps the tools shared and sends what is installed
+# into them to a directory of the current project.
+
+PROJECTS="$MISE_DATA_DIR/projects"
+
+# Stub installs, so nothing is downloaded.
+mkdir -p "$MISE_DATA_DIR/installs/node/22.0.0/bin"
+printf '#!/usr/bin/env bash\necho node-stub\n' >"$MISE_DATA_DIR/installs/node/22.0.0/bin/node"
+chmod +x "$MISE_DATA_DIR/installs/node/22.0.0/bin/node"
+mkdir -p "$MISE_DATA_DIR/installs/ruby/3.3.0/bin" "$MISE_DATA_DIR/installs/ruby/3.3.0/lib/ruby/gems/3.3.0"
+mkdir -p "$MISE_DATA_DIR/installs/go/1.22.0/bin"
+
+mkdir -p a b
+for p in a b; do
+  cat >"$p/mise.toml" <<EOF
+[settings]
+install_scope = "packages"
+
+[tools]
+node = "22.0.0"
+ruby = "3.3.0"
+go = "1.22.0"
+EOF
+done
+
+cd a
+assert_contains "mise env -s bash" "NPM_CONFIG_PREFIX="
+A_PROJECT="$(echo "$PROJECTS/a"-*)"
+A_NODE="$A_PROJECT/packages/node/22.0.0"
+assert "mise env -s bash | grep NPM_CONFIG_PREFIX" "export NPM_CONFIG_PREFIX=$A_NODE"
+assert "mise env -s bash | grep GEM_HOME" "export GEM_HOME=$A_PROJECT/packages/ruby/3.3.0"
+assert_contains "mise env -s bash | grep GEM_PATH" "$MISE_DATA_DIR/installs/ruby/3.3.0/lib/ruby/gems/3.3.0"
+assert "mise env -s bash | grep GOBIN" "export GOBIN=$A_PROJECT/packages/go/1.22.0/bin"
+assert "test ! -e '$MISE_DATA_DIR/installs/node/22.0.0/lib' && echo shared-untouched" shared-untouched
+
+# A package installed in project a runs there, through mise x and a shim.
+mkdir -p "$A_NODE/bin"
+printf '#!/usr/bin/env bash\necho pkg-from-a\n' >"$A_NODE/bin/pkg-a"
+chmod +x "$A_NODE/bin/pkg-a"
+assert "mise x -- pkg-a" pkg-from-a
+mise reshim
+assert "$MISE_DATA_DIR/shims/pkg-a" pkg-from-a
+
+# Project b has its own directory and does not see a's package.
+cd ../b
+assert_not_contains "mise env -s bash | grep NPM_CONFIG_PREFIX" "$A_NODE"
+assert_fail "mise x -- pkg-a"
+
+# A reshim from b keeps a's shim.
+mise reshim
+assert_directory_exists "$MISE_DATA_DIR/shims"
+assert "test -e '$MISE_DATA_DIR/shims/pkg-a' && echo kept" kept
+cd ../a
+
+# The shell's own value and [env] win.
+assert "NPM_CONFIG_PREFIX=/custom mise env -s bash | grep NPM_CONFIG_PREFIX || echo unset" unset
+cat >>mise.toml <<EOF
+
+[env]
+GEM_HOME = "/from-env"
+EOF
+assert "mise env -s bash | grep GEM_HOME" "export GEM_HOME=/from-env"
+
+# mise projects lists the directories; prune removes a project that is gone.
+assert_contains "mise projects ls" "$(basename "$A_PROJECT")"
+cd ..
+B_PROJECT="$(echo "$PROJECTS/b"-*)"
+rm -rf b
+assert_contains "mise projects ls --orphans" "$(basename "$B_PROJECT")"
+assert_contains "mise prune --configs 2>&1" "mise projects prune"
+assert_directory_exists "$B_PROJECT"
+mise projects prune --yes
+assert "test ! -e '$B_PROJECT' && echo removed" removed
+assert_directory_exists "$A_PROJECT"
+assert_contains "mise projects rm nope 2>&1 || true" "no project directory nope"

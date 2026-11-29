@@ -6054,6 +6054,52 @@ such as `npm:lodash`.
     example "mise deps install npm --explain" help="Show why the npm provider would or would not run"
     example "mise deps --monorepo" help="Include providers from every monorepo config root"
 }
+cmd projects help="Manage the per-project directories of `install_scope`" {
+    long_help #"""
+Manage the per-project directories of `install_scope`
+
+With `install_scope = "project"` or `"packages"`, each project gets a directory
+in `~/.local/share/mise/projects` for its tool installs or its packages. With no
+subcommand, lists them, like `mise projects ls`.
+"""#
+    flag "-h --help" help="Print help" action=help builtin=#true
+    cmd ls help="List project directories with their roots and size" {
+        alias list
+        long_help #"""
+List project directories with their roots and size
+
+A project marked `(missing)` has no root left on disk.
+"""#
+        flag --orphans help="Only list projects whose roots no longer exist"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        example "mise projects ls" help="List every project directory"
+    }
+    cmd prune help="Remove the directories of projects whose roots no longer exist" {
+        long_help #"""
+Remove the directories of projects whose roots no longer exist
+
+A root can also be missing because its volume is not mounted, so check the
+list first with `--dry-run` or `mise projects ls --orphans`.
+"""#
+        flag "-n --dry-run" help="Show what would be removed without removing anything"
+        flag "-y --yes" help="Remove without asking for confirmation"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        example "mise projects prune --dry-run" help="List what would be removed"
+    }
+    cmd rm help="Remove project directories by id" {
+        long_help #"""
+Remove project directories by id
+
+The project's tool installs and packages are deleted; the project itself is
+not touched.
+"""#
+        flag "-n --dry-run" help="Show what would be removed without removing anything"
+        flag "-y --yes" help="Remove without asking for confirmation"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <ID>… help="Project ids, as `mise projects ls` prints them" var=#true
+        example "mise projects rm myapp-3f9c2a1b" help="Remove one project directory"
+    }
+}
 cmd prune help="Delete tool versions that nothing uses" effect=destructive {
     long_help #"""
 Delete tool versions that nothing uses

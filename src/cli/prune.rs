@@ -160,15 +160,20 @@ impl Prune {
     }
 
     fn prune_configs(&self) -> Result<()> {
-        for dir in crate::toolset::project_installs::prune_orphans(self.is_dry_run())? {
-            let dryrun = if self.is_dry_run() {
-                format!(" {}", style("[dryrun]").bold())
-            } else {
-                String::new()
-            };
-            info!(
-                "removed installs of a project that no longer exists: {}{dryrun}",
-                display_path(&dir)
+        // A project directory can hold packages the user installed, and a root can
+        // be missing only because its volume is not mounted, so prune names orphans
+        // and leaves removing them to `mise projects prune`.
+        for project in crate::toolset::project_installs::orphans() {
+            warn!(
+                "project {} no longer exists (was {}); remove its installs with `mise projects prune`",
+                project.id(),
+                project
+                    .meta
+                    .roots
+                    .iter()
+                    .map(display_path)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
         }
         if self.is_dry_run() {

@@ -2014,6 +2014,24 @@ fn shim_scope_contains_request(scope: ShimScope, request: &crate::toolset::ToolR
     matches!(scope, ShimScope::System) == is_system
 }
 
+/// Searches the installs of every project, not only the loaded config's, until
+/// dropped.
+struct AllProjectInstalls(Vec<PathBuf>);
+
+impl AllProjectInstalls {
+    fn search() -> Self {
+        let registered = env::project_install_dirs();
+        env::add_project_install_dirs(crate::toolset::project_installs::all_installs_dirs());
+        Self(registered)
+    }
+}
+
+impl Drop for AllProjectInstalls {
+    fn drop(&mut self) {
+        env::set_project_install_dirs(std::mem::take(&mut self.0));
+    }
+}
+
 async fn get_desired_shims(
     config: &Arc<Config>,
     mise_bin: &Path,
@@ -2027,8 +2045,22 @@ async fn get_desired_shims(
     // `enable_tools` and `disable_tools` narrow what this process uses, often only through an
     // environment variable, but the shims directory serves every process. A tool they exclude
     // keeps its shims while it is installed, as another project's tools do (#14277, #16069).
+    // The shims directory serves every project, so the tools installed only in
+    // another project (`install_scope = "project"`) count while listing.
+    let _all_projects = AllProjectInstalls::search();
     let mut installed = toolset.list_installed_versions(config).await?;
     installed.extend(toolset.list_installed_versions_excluded_by_tool_filters()?);
+    // So do the package executables of every project (`install_scope = "packages"`).
+    if scope != ShimScope::System {
+        for dir in crate::toolset::project_installs::all_package_bin_dirs() {
+            if let Ok(bins) = list_executables_in_dir(&dir) {
+                shims.extend(
+                    bins.into_iter()
+                        .flat_map(|b| platform_shim_names(_mise_bin, &b)),
+                );
+            }
+        }
+    }
     for (t, tv) in installed {
         // The listing names the user's copy of a version installed in both
         // directories, and the system shims still need its system copy.

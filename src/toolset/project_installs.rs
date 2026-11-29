@@ -6,8 +6,9 @@
 //! `projects/<name>-<hash>/installs`, where `<name>` is the config root's directory
 //! name and `<hash>` comes from its full path. Nothing is written into the project
 //! itself, so a repository cannot ship files that mise would take for an install.
-//! Each project directory records the config root it belongs to in `root`, which
-//! `mise prune` reads to remove the installs of projects that no longer exist.
+//! Each project directory records the config roots it belongs to in
+//! `project.toml`, which `mise projects` reads to list projects and to find those
+//! whose roots no longer exist.
 
 use std::path::{Path, PathBuf};
 
@@ -19,8 +20,41 @@ use crate::config::provenance::{ConfigFileScope, ConfigProvenance};
 use crate::config::{Config, Settings};
 use crate::toolset::tool_source::ToolSource;
 
-/// The file in a project's directory that names its config root.
-const ROOT_FILE: &str = "root";
+/// The file in a project's directory that names its config roots.
+const META_FILE: &str = "project.toml";
+
+/// What `project.toml` records about a project directory.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectMeta {
+    /// The config roots that use this directory. Usually one; several when a
+    /// project id is shared (an explicit `project_id`, or worktrees of one repository).
+    #[serde(default)]
+    pub roots: Vec<PathBuf>,
+}
+
+/// A project directory under `projects/`.
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub dir: PathBuf,
+    pub meta: ProjectMeta,
+}
+
+impl Project {
+    /// The directory's name, which is the project's id.
+    pub fn id(&self) -> String {
+        self.dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Whether none of the roots that use this directory exists any more. A
+    /// project whose metadata names no root is never an orphan: nothing says what
+    /// it belonged to.
+    pub fn is_orphan(&self) -> bool {
+        !self.meta.roots.is_empty() && self.meta.roots.iter().all(|root| !root.is_dir())
+    }
+}
 
 /// Whether `install_scope` asks for project installs. The identity layout names
 /// install directories by more than the version, which project installs do not
@@ -97,43 +131,93 @@ pub fn installs_dir(source: &ToolSource) -> Option<PathBuf> {
     project_root_of(source).map(|root| installs_dir_for_root(&root))
 }
 
+/// The project directory of the config root `root`, created if needed, with
+/// `root` recorded among its roots.
+pub(crate) fn ensure_project_dir(root: &Path) -> Result<PathBuf> {
+    let dir = project_dir(root);
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let meta_file = dir.join(META_FILE);
+    let mut meta = read_meta(&dir).unwrap_or_default();
+    if !meta.roots.contains(&root) {
+        meta.roots.push(root);
+        crate::file::create_dir_all(&dir)?;
+        crate::file::write(&meta_file, toml::to_string(&meta)?)?;
+    }
+    Ok(dir)
+}
+
+fn read_meta(dir: &Path) -> Option<ProjectMeta> {
+    let content = std::fs::read_to_string(dir.join(META_FILE)).ok()?;
+    toml::from_str(&content).ok()
+}
+
 /// [`installs_dir`] for a tool about to be installed: the project directory
 /// records which config root it belongs to.
 pub(crate) fn install_target(source: &ToolSource) -> Result<Option<PathBuf>> {
     let Some(root) = project_root_of(source) else {
         return Ok(None);
     };
-    let dir = project_dir(&root);
-    let root_file = dir.join(ROOT_FILE);
-    if !root_file.exists() {
-        crate::file::create_dir_all(&dir)?;
-        let root = root.canonicalize().unwrap_or(root);
-        crate::file::write(&root_file, root.to_string_lossy().as_bytes())?;
-    }
-    Ok(Some(dir.join("installs")))
+    Ok(Some(ensure_project_dir(&root)?.join("installs")))
 }
 
-/// Remove the installs of projects whose config root is gone, or only list them
-/// with `dry_run`. Returns the project directories concerned.
-pub fn prune_orphans(dry_run: bool) -> Result<Vec<PathBuf>> {
-    let mut orphans = vec![];
+/// Every project directory, in name order.
+pub fn list_projects() -> Vec<Project> {
     let Ok(entries) = std::fs::read_dir(projects_dir()) else {
-        return Ok(orphans);
+        return vec![];
     };
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        let Ok(root) = std::fs::read_to_string(dir.join(ROOT_FILE)) else {
+    let mut projects: Vec<Project> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .map(|dir| Project {
+            meta: read_meta(&dir).unwrap_or_default(),
+            dir,
+        })
+        .collect();
+    projects.sort_by(|a, b| a.dir.cmp(&b.dir));
+    projects
+}
+
+/// The installs directories of every project, whichever project mise runs in.
+pub(crate) fn all_installs_dirs() -> Vec<PathBuf> {
+    list_projects()
+        .into_iter()
+        .map(|project| project.dir.join("installs"))
+        .filter(|dir| dir.is_dir())
+        .collect()
+}
+
+/// The directories holding package executables of every project.
+pub(crate) fn all_package_bin_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![];
+    for project in list_projects() {
+        let Ok(tools) = std::fs::read_dir(project.dir.join("packages")) else {
             continue;
         };
-        if Path::new(root.trim()).is_dir() {
-            continue;
+        for version in tools
+            .flatten()
+            .filter_map(|tool| std::fs::read_dir(tool.path()).ok())
+            .flat_map(|versions| versions.flatten())
+        {
+            let dir = version.path();
+            // npm puts global executables directly in the prefix on Windows.
+            if cfg!(windows) {
+                dirs.push(dir.clone());
+            }
+            if dir.join("bin").is_dir() {
+                dirs.push(dir.join("bin"));
+            }
         }
-        if !dry_run {
-            crate::file::remove_all(&dir)?;
-        }
-        orphans.push(dir);
     }
-    Ok(orphans)
+    dirs
+}
+
+/// The projects none of whose roots exists any more.
+pub fn orphans() -> Vec<Project> {
+    list_projects()
+        .into_iter()
+        .filter(Project::is_orphan)
+        .collect()
 }
 
 /// The installs directories of the project config files in `config_files`.

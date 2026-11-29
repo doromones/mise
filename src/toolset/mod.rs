@@ -60,6 +60,7 @@ mod install_options;
 pub mod install_state;
 pub mod outdated_info;
 pub mod project_installs;
+pub(crate) mod project_packages;
 mod running;
 mod tool_deps;
 pub(crate) mod tool_request;

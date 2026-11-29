@@ -1426,6 +1426,11 @@ pub fn set_project_install_dirs(dirs: Vec<PathBuf>) {
     *PROJECT_INSTALL_DIRS.write().unwrap() = dirs;
 }
 
+/// The project install directories currently searched.
+pub fn project_install_dirs() -> Vec<PathBuf> {
+    PROJECT_INSTALL_DIRS.read().unwrap().clone()
+}
+
 /// Add project install directories, keeping those already set.
 pub fn add_project_install_dirs(dirs: Vec<PathBuf>) {
     let mut current = PROJECT_INSTALL_DIRS.write().unwrap();

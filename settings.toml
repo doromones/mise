@@ -2092,7 +2092,7 @@ type = "String"
 
 [install_scope]
 default = "user"
-description = "Where tools declared in project config files are installed: shared by every project, or separately for each project."
+description = "Whether tools, or only the packages installed into them, are kept separately for each project."
 docs = """
 With `project`, a tool declared in a project's config file installs into a
 directory of its own for that project, and mise looks for it only there. Two
@@ -2109,17 +2109,35 @@ A project's installs live in the data directory, at
 `~/.local/share/mise/projects/<name>-<hash>/installs`, where `<name>` is the
 name of the project's [config root](/configuration.html) and `<hash>` comes from
 its full path. Nothing is written into the project itself. Moving or renaming the
-project starts a new directory; `mise prune` removes the installs of projects
-whose directory no longer exists.
+project starts a new directory; `mise projects prune` removes the directories
+of projects that no longer exist.
 
 A tool named on the command line (`mise install node@22`, `mise use node@22`)
 or in a `MISE_<TOOL>_VERSION` variable installs into the current project.
 Tools declared in the global or system config keep installing into the shared
-installs directory. The setting is ignored with `install_layout = "identity"`.
+installs directory. `project` is ignored with `install_layout = "identity"`.
+
+With `packages`, tools stay shared and only what is installed into them is kept
+per project, in `~/.local/share/mise/projects/<name>-<hash>/packages/<tool>/<version>`.
+Nothing is downloaded twice. mise sets, unless the shell already does:
+
+| Tool | Variables |
+|------|-----------|
+| node | `NPM_CONFIG_PREFIX` |
+| ruby | `GEM_HOME`, and `GEM_PATH` with the Ruby install's own gems |
+| go | `GOBIN` |
+| rust | `CARGO_INSTALL_ROOT` |
+
+The package executables are put on `PATH` and get shims. `[env]` can override
+any of these. For Python use [`_.python.venv`](/lang/python.html#automatic-virtualenv-activation).
+
+`mise projects` lists these directories and removes those of projects that no
+longer exist.
 """
 enum = [
   { value = "user", description = "install into the user's data directory, shared by every project" },
   { value = "project", description = "install a project's tools into a directory of their own for that project" },
+  { value = "packages", description = "share tools, but keep what is installed into them (npm -g, gems, go install, cargo install) per project" },
 ]
 env = "MISE_INSTALL_SCOPE"
 type = "String"

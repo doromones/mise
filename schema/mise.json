@@ -2535,9 +2535,9 @@
         },
         "install_scope": {
           "default": "user",
-          "description": "Where tools declared in project config files are installed: shared by every project, or separately for each project.",
+          "description": "Whether tools, or only the packages installed into them, are kept separately for each project.",
           "type": "string",
-          "enum": ["user", "project"]
+          "enum": ["user", "project", "packages"]
         },
         "ipv4_only": {
           "default": false,
