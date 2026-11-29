@@ -2539,6 +2539,15 @@
           "type": "string",
           "enum": ["user", "project", "packages"]
         },
+        "install_scope_id": {
+          "description": "The name of the per-project directory of `install_scope`, instead of one derived from the project's path.",
+          "type": "string"
+        },
+        "install_scope_worktrees": {
+          "default": false,
+          "description": "Let the git worktrees of one repository share their `install_scope` directory.",
+          "type": "boolean"
+        },
         "ipv4_only": {
           "default": false,
           "description": "Connect to remote hosts over IPv4 only.",

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# install_scope_id names the project directory explicitly; install_scope_worktrees
+# lets the worktrees of one repository share it.
+
+PROJECTS="$MISE_DATA_DIR/projects"
+mkdir -p "$MISE_DATA_DIR/installs/node/22.0.0/bin"
+printf '#!/usr/bin/env bash\necho node-stub\n' >"$MISE_DATA_DIR/installs/node/22.0.0/bin/node"
+chmod +x "$MISE_DATA_DIR/installs/node/22.0.0/bin/node"
+
+# The command that prints a project's npm prefix, and that prefix.
+pre() {
+  echo "mise -C $1 env -s bash | grep NPM_CONFIG_PREFIX"
+}
+prefix() {
+  eval "$(pre "$1")"
+}
+
+# The same explicit id is one directory for two projects; unsafe characters
+# cannot leave the projects directory.
+for p in one two; do
+  mkdir -p "$p"
+  cat >"$p/mise.toml" <<EOF
+[settings]
+install_scope = "packages"
+install_scope_id = "../shared/app"
+
+[tools]
+node = "22.0.0"
+EOF
+done
+assert "$(pre one)" "export NPM_CONFIG_PREFIX=$PROJECTS/.._shared_app/packages/node/22.0.0"
+assert "$(pre two)" "$(prefix one)"
+assert_contains "cat '$PROJECTS/.._shared_app/project.toml'" "one"
+assert_contains "cat '$PROJECTS/.._shared_app/project.toml'" "two"
+
+# Removing one of the projects does not orphan the shared directory.
+rm -rf one
+assert "mise projects ls --orphans" ""
+rm -rf two
+assert_contains "mise projects ls --orphans" ".._shared_app"
+
+# Worktrees of one repository share a directory with install_scope_worktrees;
+# a separate clone gets its own.
+git init -q repo
+cat >repo/mise.toml <<EOF
+[settings]
+install_scope = "packages"
+install_scope_worktrees = true
+
+[tools]
+node = "22.0.0"
+EOF
+git -C repo add mise.toml
+git -C repo -c user.email=t@example.com -c user.name=t commit -q -m init
+git -C repo worktree add -q ../wt
+git clone -q repo clone
+assert_contains "$(pre repo)" "$PROJECTS/repo-"
+assert "$(pre wt)" "$(prefix repo)"
+assert_not_contains "$(pre clone)" "$(prefix repo | cut -d= -f2)"
+
+# Without the setting each worktree is a project of its own.
+sed -i.bak 's/install_scope_worktrees = true/install_scope_worktrees = false/' wt/mise.toml
+assert_not_contains "$(pre wt)" "$(prefix repo | cut -d= -f2)"

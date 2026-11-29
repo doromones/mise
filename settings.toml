@@ -2142,6 +2142,38 @@ enum = [
 env = "MISE_INSTALL_SCOPE"
 type = "String"
 
+[install_scope_id]
+description = "The name of the per-project directory of `install_scope`, instead of one derived from the project's path."
+docs = """
+By default each project directory of [`install_scope`](#install_scope) is named
+after the project's path, so moving or renaming the project starts a new one.
+With `install_scope_id`, every project that sets the same id shares one
+directory, wherever it is:
+
+```toml
+[settings]
+install_scope = "packages"
+install_scope_id = "myapp"
+```
+
+Only letters, digits, `-`, `_` and `.` are kept; other characters become `_`.
+"""
+env = "MISE_INSTALL_SCOPE_ID"
+optional = true
+type = "String"
+
+[install_scope_worktrees]
+default = false
+description = "Let the git worktrees of one repository share their `install_scope` directory."
+docs = """
+With `true`, a project inside a git repository is keyed by the repository
+rather than by its path, so all worktrees of the repository share one
+[`install_scope`](#install_scope) directory. Separate clones still get their own.
+`install_scope_id` takes precedence.
+"""
+env = "MISE_INSTALL_SCOPE_WORKTREES"
+type = "Bool"
+
 [ipv4_only]
 default = false
 description = "Connect to remote hosts over IPv4 only."

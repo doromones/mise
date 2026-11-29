@@ -77,14 +77,42 @@ fn projects_dir() -> PathBuf {
     crate::dirs::DATA.join("projects")
 }
 
-/// The directory of the project whose config root is `root`.
+/// The directory of the project whose config root is `root`: named after
+/// `install_scope_id` when it is set, otherwise after the project's path, or its
+/// git repository with `install_scope_worktrees`.
 fn project_dir(root: &Path) -> PathBuf {
+    let settings = Settings::get();
+    if let Some(id) = settings.install_scope_id.as_deref().map(sanitize)
+        && !id.is_empty()
+        && id != "."
+        && id != ".."
+    {
+        return projects_dir().join(id);
+    }
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let name: String = root
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default()
-        .chars()
+    let (name_of, key) = match settings
+        .install_scope_worktrees
+        .then(|| git_common_dir(&root))
+        .flatten()
+    {
+        // The main worktree is the directory that holds the common `.git`.
+        Some(common) => (common.parent().unwrap_or(&common).to_path_buf(), common),
+        None => (root.clone(), root),
+    };
+    let name = sanitize(
+        &name_of
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    );
+    let hash = crate::hash::hash_sha256_to_str(&key.to_string_lossy());
+    projects_dir().join(format!("{name}-{}", &hash[..8]))
+}
+
+/// `s` with every character but letters, digits, `-`, `_` and `.` replaced, so
+/// it can be one path component.
+fn sanitize(s: &str) -> String {
+    s.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || "-_.".contains(c) {
                 c
@@ -92,9 +120,30 @@ fn project_dir(root: &Path) -> PathBuf {
                 '_'
             }
         })
-        .collect();
-    let hash = crate::hash::hash_sha256_to_str(&root.to_string_lossy());
-    projects_dir().join(format!("{name}-{}", &hash[..8]))
+        .collect()
+}
+
+/// The common `.git` directory of the repository `dir` is in: the `.git`
+/// directory itself, or for a linked worktree the one its `.git` file points to
+/// through `commondir`. Read from disk, without running git.
+fn git_common_dir(dir: &Path) -> Option<PathBuf> {
+    for dir in dir.ancestors() {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return dot_git.canonicalize().ok();
+        }
+        if dot_git.is_file() {
+            let content = std::fs::read_to_string(&dot_git).ok()?;
+            let gitdir = content.strip_prefix("gitdir:")?.trim();
+            let gitdir = dir.join(gitdir);
+            let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+                Ok(common) => gitdir.join(common.trim()),
+                Err(_) => gitdir,
+            };
+            return common.canonicalize().ok();
+        }
+    }
+    None
 }
 
 /// The installs directory of the project whose config root is `root`.
@@ -294,7 +343,9 @@ async fn requests_of(
 /// `22.11.0` or `1.2-rc1` do.
 fn is_plain_version(request: &str) -> bool {
     request.starts_with(|c: char| c.is_ascii_digit())
-        && request.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
+        && request
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
 }
 
 /// Whether the installed version directory `name` is what `request` asks for:
