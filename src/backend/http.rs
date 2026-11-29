@@ -1067,7 +1067,9 @@ impl HttpBackend {
         if let Some(path) = &tv.install_path {
             return path.clone();
         }
-        if tv.version == "latest" {
+        if tv.version == "latest"
+            || crate::toolset::project_installs::installs_dir(tv.request.source()).is_some()
+        {
             tv.install_path()
         } else {
             let pathname = Self::install_version_name(tv, "");

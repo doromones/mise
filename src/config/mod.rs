@@ -331,6 +331,7 @@ impl Config {
 
     pub fn with_config_files(&self, config_files: ConfigMap) -> Arc<Self> {
         let project_root = get_project_root(&config_files).or_else(|| self.project_root.clone());
+        crate::toolset::project_installs::register(config_files.values());
         let repo_urls = load_plugins(&config_files).unwrap_or_else(|_| self.repo_urls.clone());
         Arc::new(Self {
             tera_ctx: self.tera_ctx.clone(),
@@ -476,6 +477,7 @@ impl Config {
         config.shell_aliases = load_shell_aliases(&config.config_files)?;
         config.tera_files = take_tera_accessed_files();
         config.project_root = get_project_root(&config.config_files);
+        crate::toolset::project_installs::register(config.config_files.values());
         config.repo_urls = load_plugins(&config.config_files)?;
         measure!("config::load validate", {
             config.validate()?;

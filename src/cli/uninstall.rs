@@ -129,6 +129,28 @@ impl Uninstall {
                     || !present.contains(&(tv.ba().short.clone(), tv.version.clone()))
             })
             .collect::<Vec<_>>();
+        // Under `install_scope = "project"` a version can be installed both in the
+        // user's data dir and in this project; a command run here means this project's.
+        let tool_versions = match crate::toolset::project_installs::installs_dir(
+            &crate::toolset::ToolSource::Argument,
+        ) {
+            Some(dir)
+                if !self.all
+                    && !self.project
+                    && tool_versions.len() > self.installed_tool.len()
+                    && tool_versions
+                        .iter()
+                        .filter(|(_, tv)| tv.install_path().starts_with(&dir))
+                        .count()
+                        == self.installed_tool.len() =>
+            {
+                tool_versions
+                    .into_iter()
+                    .filter(|(_, tv)| tv.install_path().starts_with(&dir))
+                    .collect()
+            }
+            _ => tool_versions,
+        };
         if !self.all && !self.project && tool_versions.len() > self.installed_tool.len() {
             let variants = tool_versions
                 .iter()

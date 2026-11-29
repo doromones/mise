@@ -4788,6 +4788,11 @@ pub trait Backend: Debug + Send + Sync {
         match tv.request {
             ToolRequest::System { .. } => true,
             _ => {
+                // A project install has one place to be, so the request's own path,
+                // which searches the user's data dir, decides nothing.
+                if crate::toolset::project_installs::installs_dir(tv.request.source()).is_some() {
+                    return check_path(&tv.install_path(), check_symlink);
+                }
                 // Embedded-aube lock graphs are part of the physical install
                 // identity. A version-only request path must never satisfy a
                 // graph-locked request for the same top-level version.

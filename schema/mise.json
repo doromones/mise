@@ -2533,6 +2533,12 @@
           "type": "string",
           "enum": ["legacy", "identity"]
         },
+        "install_scope": {
+          "default": "user",
+          "description": "Where tools declared in project config files are installed: the user's data directory or the project itself.",
+          "type": "string",
+          "enum": ["user", "project"]
+        },
         "ipv4_only": {
           "default": false,
           "description": "Connect to remote hosts over IPv4 only.",

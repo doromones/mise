@@ -2090,6 +2090,33 @@ env = "MISE_INSTALL_LAYOUT"
 optional = true
 type = "String"
 
+[install_scope]
+default = "user"
+description = "Where tools declared in project config files are installed: the user's data directory or the project itself."
+docs = """
+With `project`, a tool declared in a project's config file installs into
+`.mise/installs` under that file's [config root](/configuration.html), and mise
+looks for it only there. Two projects that pin the same version then each get
+their own copy, so packages installed into a tool (`npm install -g`,
+`gem install`, `pip install`) do not leak between them.
+
+```toml
+[settings]
+install_scope = "project"
+```
+
+A tool named on the command line (`mise install node@22`, `mise use node@22`)
+or in a `MISE_<TOOL>_VERSION` variable installs into the current project.
+Tools declared in the global or system config keep installing into the user's
+data directory. Add `.mise/installs/` to the project's `.gitignore`.
+"""
+enum = [
+  { value = "user", description = "install into the user's data directory, shared by every project" },
+  { value = "project", description = "install a project's tools into `.mise/installs` in that project" },
+]
+env = "MISE_INSTALL_SCOPE"
+type = "String"
+
 [ipv4_only]
 default = false
 description = "Connect to remote hosts over IPv4 only."

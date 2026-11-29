@@ -825,6 +825,13 @@ impl ToolVersion {
         if let Some(p) = &self.install_path {
             return p.clone();
         }
+        // `install_scope = "project"` keeps a project's tools in the project: the
+        // project copy is the answer even when the user's data dir has the version.
+        if !matches!(&self.request, ToolRequest::Path { .. })
+            && let Some(dir) = crate::toolset::project_installs::installs_dir(self.request.source())
+        {
+            return dir.join(self.ba().tool_dir_name()).join(self.tv_pathname());
+        }
         // The identity layout names the directory by what is installed, so it is
         // resolved before (and instead of) the legacy `<short>/<version>` path.
         if let Some(located) = crate::install_layout::resolver::locate(self) {
@@ -1285,7 +1292,13 @@ impl ToolVersion {
         if v == "latest" {
             if !opts.latest_versions
                 && !should_filter_installed_versions
-                && let Some(v) = backend.latest_installed_version(None)?
+                && let Some(v) = backend.latest_installed_version(None)?.filter(|v| {
+                    crate::toolset::project_installs::has_version(
+                        request.source(),
+                        &backend.ba().tool_dir_name(),
+                        v,
+                    )
+                })
             {
                 return Ok(Self::from_installed(request, v));
             }
@@ -1322,6 +1335,11 @@ impl ToolVersion {
             if is_offline
                 && let Some(unresolved) = backend.unresolved_latest_version()
                 && backend.list_installed_versions().contains(&unresolved)
+                && crate::toolset::project_installs::has_version(
+                    request.source(),
+                    &backend.ba().tool_dir_name(),
+                    &unresolved,
+                )
             {
                 return Ok(Self::from_installed(request, unresolved));
             }
@@ -1343,8 +1361,17 @@ impl ToolVersion {
             )
             .await);
         }
-        let installed_matches =
-            (!opts.latest_versions).then(|| backend.list_installed_versions_matching(&v));
+        let installed_matches = (!opts.latest_versions).then(|| {
+            let mut matches = backend.list_installed_versions_matching(&v);
+            matches.retain(|m| {
+                crate::toolset::project_installs::has_version(
+                    request.source(),
+                    &backend.ba().tool_dir_name(),
+                    m,
+                )
+            });
+            matches
+        });
         if installed_matches
             .as_ref()
             .is_some_and(|matches| matches.contains(&v))
@@ -1391,7 +1418,14 @@ impl ToolVersion {
         ) && crate::semver::is_npm_semver_range_query(&v)
         {
             if !opts.latest_versions && !should_filter_installed_versions {
-                let installed_versions = backend.list_installed_versions();
+                let mut installed_versions = backend.list_installed_versions();
+                installed_versions.retain(|m| {
+                    crate::toolset::project_installs::has_version(
+                        request.source(),
+                        &backend.ba().tool_dir_name(),
+                        m,
+                    )
+                });
                 if let Some(matches) =
                     crate::semver::npm_semver_range_filter(&installed_versions, &v)
                     && let Some(v) = matches.last()
@@ -1636,7 +1670,16 @@ impl ToolVersion {
             && !prefer_offline;
         if !opts.latest_versions
             && !should_filter_installed_versions
-            && let Some(v) = backend.list_installed_versions_matching(prefix).last()
+            && let Some(v) = backend
+                .list_installed_versions_matching(prefix)
+                .iter()
+                .rfind(|m| {
+                    crate::toolset::project_installs::has_version(
+                        request.source(),
+                        &backend.ba().tool_dir_name(),
+                        m,
+                    )
+                })
         {
             return Ok(Self::from_installed(request, v.to_string()));
         }

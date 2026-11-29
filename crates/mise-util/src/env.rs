@@ -1417,6 +1417,15 @@ fn windows_env_key_eq(left: &str, right: &str) -> bool {
     }
 }
 
+/// Project install directories (`install_scope = "project"`) of the loaded config,
+/// searched like the shared install directories.
+static PROJECT_INSTALL_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+/// Replace the project install directories searched after the shared ones.
+pub fn set_project_install_dirs(dirs: Vec<PathBuf>) {
+    *PROJECT_INSTALL_DIRS.write().unwrap() = dirs;
+}
+
 /// Returns the list of shared install directories to search.
 /// Includes the system installs dir (`MISE_SYSTEM_DATA_DIR/installs`) plus any
 /// user-configured dirs from Settings (config files) or the environment variable.
@@ -1440,6 +1449,11 @@ pub fn shared_install_dirs() -> Vec<PathBuf> {
         result.push(system);
     }
     result.extend(user_dirs);
+    for dir in PROJECT_INSTALL_DIRS.read().unwrap().iter() {
+        if !result.contains(dir) {
+            result.push(dir.clone());
+        }
+    }
     result
 }
 
@@ -1450,6 +1464,13 @@ pub fn install_path_category(path: &Path) -> InstallPathCategory {
         .unwrap_or_else(|_| MISE_SYSTEM_INSTALLS_DIR.clone());
     if system_installs != *MISE_INSTALLS_DIR && path.starts_with(system_installs) {
         InstallPathCategory::System
+    } else if PROJECT_INSTALL_DIRS
+        .read()
+        .unwrap()
+        .iter()
+        .any(|d| path.starts_with(d))
+    {
+        InstallPathCategory::Project
     } else if shared_install_dirs().iter().any(|d| path.starts_with(d)) {
         InstallPathCategory::Shared
     } else {
@@ -1465,6 +1486,8 @@ pub enum InstallPathCategory {
     System,
     /// User-configured shared dir
     Shared,
+    /// A project's own installs (`install_scope = "project"`)
+    Project,
 }
 
 /// Look up a tool version in shared install directories.

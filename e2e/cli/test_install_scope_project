@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# install_scope = "project" installs a project's tools into .mise/installs under
+# the config root, even when the user's data dir already has the version.
+
+FIXTURES="$TMPDIR/install-scope-fixtures"
+USER_INSTALLS="$MISE_DATA_DIR/installs"
+
+mkdir -p "$FIXTURES/archive/bin"
+cat >"$FIXTURES/archive/bin/scoped" <<'EOF'
+#!/usr/bin/env bash
+echo scoped-ok
+EOF
+chmod +x "$FIXTURES/archive/bin/scoped"
+tar czf "$FIXTURES/scoped.tar.gz" -C "$FIXTURES" archive
+
+start_http_server --dir "$FIXTURES"
+
+TOOL="[tools.\"http:scoped\"]
+version = \"1.0.0\"
+url = \"http://127.0.0.1:$HTTP_PORT/scoped.tar.gz\"
+bin_path = \"archive/bin\""
+
+# Without the setting the tool goes to the user's data dir, as before.
+cat >mise.toml <<EOF
+$TOOL
+EOF
+mise install
+assert_directory_exists "$USER_INSTALLS/http-scoped/1.0.0"
+assert "test ! -e .mise/installs && echo missing" missing
+
+# With it, the project gets its own copy although the user's copy exists.
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+$TOOL
+EOF
+PROJECT_INSTALL="$PWD/.mise/installs/http-scoped/1.0.0"
+mise install
+assert_directory_exists "$PROJECT_INSTALL"
+assert "mise where http:scoped" "$PROJECT_INSTALL"
+assert_contains "mise x -- scoped" scoped-ok
+assert_contains "mise ls http:scoped" "(project)"
+
+# A subdirectory belongs to the same project.
+mkdir -p sub
+assert "mise -C sub where http:scoped" "$PROJECT_INSTALL"
+
+# Uninstalling here removes the project's copy and keeps the user's.
+mise uninstall http:scoped@1.0.0
+assert "test ! -e '$PROJECT_INSTALL' && echo removed" removed
+assert_directory_exists "$USER_INSTALLS/http-scoped/1.0.0"
+
+# Running the tool installs it into the project again.
+assert_contains "mise x -- scoped" scoped-ok
+assert_directory_exists "$PROJECT_INSTALL"
+
+# Tools from the global config keep using the user's data dir.
+mkdir -p "$MISE_CONFIG_DIR"
+cat >"$MISE_CONFIG_DIR/config.toml" <<EOF
+[tools."http:global-scoped"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+mise install
+assert_directory_exists "$USER_INSTALLS/http-global-scoped/1.0.0"
+assert "test ! -e .mise/installs/http-global-scoped && echo missing" missing
