@@ -103,6 +103,20 @@ mise prune --tools
 assert "test ! -e '$PROJECT_DIR/installs/http-scoped/1.0.2' && echo removed" removed
 assert_directory_exists "$PROJECT_INSTALL"
 
+# A tool's own install_scope option puts it in the project without the setting.
+OPT="$TMPDIR/opt"
+mkdir -p "$OPT"
+cat >"$OPT/mise.toml" <<EOF
+[tools."http:scoped"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+install_scope = "project"
+EOF
+mise -C "$OPT" install
+OPT_DIR="$(echo "$PROJECTS/opt"-*)"
+assert "mise -C '$OPT' where http:scoped" "$OPT_DIR/installs/http-scoped/1.0.0"
+
 # Another project gets a directory of its own. A reshim from elsewhere keeps the
 # shims of tools installed only in a project; once the project is gone, prune
 # names it and `mise projects prune` removes it.

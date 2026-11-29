@@ -18,6 +18,7 @@ pub const EPHEMERAL_OPT_KEYS: &[&str] = &[
     "version_order",
     "auto_update",
     "bump",
+    "install_scope",
 ];
 
 /// Options that hold nothing but credentials: the http backend's `headers`

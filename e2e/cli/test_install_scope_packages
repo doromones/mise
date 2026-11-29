@@ -83,3 +83,22 @@ mise projects prune --yes
 assert "test ! -e '$B_PROJECT' && echo removed" removed
 assert_directory_exists "$A_PROJECT"
 assert_contains "mise projects rm nope 2>&1 || true" "no project directory nope"
+
+# A tool's own install_scope option works without the setting, and overrides it.
+mkdir -p c
+cat >c/mise.toml <<EOF
+[tools]
+node = { version = "22.0.0", install_scope = "packages" }
+ruby = "3.3.0"
+EOF
+assert_contains "mise -C c env -s bash | grep NPM_CONFIG_PREFIX" "$PROJECTS/c-"
+assert "mise -C c env -s bash | grep GEM_HOME || echo unset" unset
+cat >c/mise.toml <<EOF
+[settings]
+install_scope = "packages"
+
+[tools]
+node = { version = "22.0.0", install_scope = "user" }
+EOF
+assert "mise -C c env -s bash | grep NPM_CONFIG_PREFIX || echo unset" unset
+

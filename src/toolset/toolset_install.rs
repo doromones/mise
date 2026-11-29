@@ -972,7 +972,7 @@ impl Toolset {
         );
         let install_dir = match opts.install_dir.clone() {
             Some(dir) => Some(dir),
-            None => crate::toolset::project_installs::install_target(tr.source())?,
+            None => crate::toolset::project_installs::install_target(tr)?,
         }
         .or_else(|| {
             opts.scoped_install_dirs

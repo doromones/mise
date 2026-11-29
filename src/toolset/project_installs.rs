@@ -18,6 +18,7 @@ use crate::config::config_file::ConfigFile;
 use crate::config::config_file::config_root::config_root;
 use crate::config::provenance::{ConfigFileScope, ConfigProvenance};
 use crate::config::{Config, Settings};
+use crate::toolset::ToolRequest;
 use crate::toolset::tool_source::ToolSource;
 
 /// The file in a project's directory that names its config roots.
@@ -56,11 +57,24 @@ impl Project {
     }
 }
 
-/// Whether `install_scope` asks for project installs. The identity layout names
-/// install directories by more than the version, which project installs do not
-/// follow, so the two are not combined.
-pub(crate) fn enabled() -> bool {
-    if !Settings::try_get().is_ok_and(|settings| settings.install_scope == "project") {
+/// The `install_scope` that applies: a tool's own option, else the setting.
+pub(crate) fn scope_of(option: Option<&str>) -> String {
+    let scope = option.map(str::to_string).unwrap_or_else(|| {
+        Settings::try_get()
+            .map(|settings| settings.install_scope.clone())
+            .unwrap_or_default()
+    });
+    if !matches!(scope.as_str(), "user" | "project" | "packages" | "") {
+        warn_once!("unknown install_scope {scope:?}; expected user, project or packages");
+    }
+    scope
+}
+
+/// Whether project installs apply, for a tool whose own `install_scope` option is
+/// `option`. The identity layout names install directories by more than the
+/// version, which project installs do not follow, so the two are not combined.
+fn enabled_for(option: Option<&str>) -> bool {
+    if scope_of(option) != "project" {
         return false;
     }
     if crate::install_layout::resolver::enabled() {
@@ -156,8 +170,8 @@ pub(crate) fn installs_dir_for_root(root: &Path) -> PathBuf {
 /// `MISE_<TOOL>_VERSION` variable belongs to the current project, so
 /// `mise use node@22` installs where the config it writes will look. Global and
 /// system config, and tool stubs, belong to no project.
-fn project_root_of(source: &ToolSource) -> Option<PathBuf> {
-    if !enabled() {
+fn project_root_of(source: &ToolSource, option: Option<&str>) -> Option<PathBuf> {
+    if !enabled_for(option) {
         return None;
     }
     match source {
@@ -175,9 +189,15 @@ fn project_root_of(source: &ToolSource) -> Option<PathBuf> {
 }
 
 /// The installs directory for a tool that `source` declares, when it belongs to a
-/// project.
+/// project, going by the setting alone.
 pub fn installs_dir(source: &ToolSource) -> Option<PathBuf> {
-    project_root_of(source).map(|root| installs_dir_for_root(&root))
+    project_root_of(source, None).map(|root| installs_dir_for_root(&root))
+}
+
+/// [`installs_dir`] for `request`, whose own `install_scope` option wins.
+pub(crate) fn request_installs_dir(request: &ToolRequest) -> Option<PathBuf> {
+    project_root_of(request.source(), request.install_scope())
+        .map(|root| installs_dir_for_root(&root))
 }
 
 /// The project directory of the config root `root`, created if needed, with
@@ -202,8 +222,8 @@ fn read_meta(dir: &Path) -> Option<ProjectMeta> {
 
 /// [`installs_dir`] for a tool about to be installed: the project directory
 /// records which config root it belongs to.
-pub(crate) fn install_target(source: &ToolSource) -> Result<Option<PathBuf>> {
-    let Some(root) = project_root_of(source) else {
+pub(crate) fn install_target(request: &ToolRequest) -> Result<Option<PathBuf>> {
+    let Some(root) = project_root_of(request.source(), request.install_scope()) else {
         return Ok(None);
     };
     Ok(Some(ensure_project_dir(&root)?.join("installs")))
@@ -370,15 +390,14 @@ pub fn orphans() -> Vec<Project> {
 fn dirs_of<'a>(
     config_files: impl IntoIterator<Item = &'a std::sync::Arc<dyn ConfigFile>>,
 ) -> Vec<PathBuf> {
-    if !enabled() {
-        return vec![];
-    }
     let mut dirs: Vec<PathBuf> = vec![];
     for cf in config_files {
         let path = cf.get_path();
         if ConfigProvenance::from_path(path).scope() == ConfigFileScope::Project {
             let dir = installs_dir_for_root(&config_root(path));
-            if !dirs.contains(&dir) {
+            // A tool's own `install_scope` option can put it there with the
+            // setting off, so what exists counts either way.
+            if dir.is_dir() && !dirs.contains(&dir) {
                 dirs.push(dir);
             }
         }
@@ -408,7 +427,7 @@ pub(crate) fn register_more<'a>(
 /// project's tool sees only the versions in that project, so a fuzzy request such
 /// as `node = "22"` cannot resolve to a copy in the user's data dir; every other
 /// tool sees every installed version.
-pub(crate) fn has_version(source: &ToolSource, tool_dir_name: &str, version: &str) -> bool {
-    installs_dir(source)
+pub(crate) fn has_version(request: &ToolRequest, tool_dir_name: &str, version: &str) -> bool {
+    request_installs_dir(request)
         .is_none_or(|dir| std::fs::symlink_metadata(dir.join(tool_dir_name).join(version)).is_ok())
 }

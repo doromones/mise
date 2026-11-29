@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::config::{Config, Settings};
+use crate::config::Config;
 use crate::toolset::ToolVersion;
 
 /// The package managers this mode knows.
@@ -23,14 +23,15 @@ pub(crate) enum Kind {
     Rust,
 }
 
-/// Whether `install_scope` asks for project packages.
-pub(crate) fn enabled() -> bool {
-    Settings::try_get().is_ok_and(|settings| settings.install_scope == "packages")
+/// Whether `install_scope` asks for project packages for `tv`: its own option,
+/// else the setting.
+fn enabled_for(tv: &ToolVersion) -> bool {
+    crate::toolset::project_installs::scope_of(tv.request.install_scope()) == "packages"
 }
 
 /// The package directory of `tv` in the current project, created with its project.
 fn packages_dir(tv: &ToolVersion) -> Option<PathBuf> {
-    if !enabled() || matches!(tv.request, crate::toolset::ToolRequest::System { .. }) {
+    if !enabled_for(tv) || matches!(tv.request, crate::toolset::ToolRequest::System { .. }) {
         return None;
     }
     let root = Config::maybe_get()?.project_root.clone()?;

@@ -386,6 +386,11 @@ impl ToolRequest {
         self.resolved_options().effective().clone()
     }
 
+    /// The `install_scope` option of this request, which overrides the setting.
+    pub(crate) fn install_scope(&self) -> Option<&str> {
+        self.resolved_options().effective().get("install_scope")
+    }
+
     /// Whether this request's `lazy = true` may claim command names: bootstrap shims, the
     /// shim farms on PATH, and an install when one of those commands runs. Like `[wrappers]`,
     /// that hands commands such as `git` to whatever the config names, so safe mode honours it

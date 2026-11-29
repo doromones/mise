@@ -410,6 +410,11 @@ fn tool() -> Schema {
                                     }
                                 ]
                             },
+                            "install_scope": {
+                                "description": "overrides the install_scope setting for this tool: user, project or packages",
+                                "type": "string",
+                                "enum": ["user", "project", "packages"]
+                            },
                             "lazy": {
                                 "description": "defer installation until one of the tool's bootstrap shims is invoked",
                                 "type": "boolean",

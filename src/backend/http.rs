@@ -1068,7 +1068,7 @@ impl HttpBackend {
             return path.clone();
         }
         if tv.version == "latest"
-            || crate::toolset::project_installs::installs_dir(tv.request.source()).is_some()
+            || crate::toolset::project_installs::request_installs_dir(&tv.request).is_some()
         {
             tv.install_path()
         } else {

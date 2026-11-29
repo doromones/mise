@@ -4790,7 +4790,7 @@ pub trait Backend: Debug + Send + Sync {
             _ => {
                 // A project install has one place to be, so the request's own path,
                 // which searches the user's data dir, decides nothing.
-                if crate::toolset::project_installs::installs_dir(tv.request.source()).is_some() {
+                if crate::toolset::project_installs::request_installs_dir(&tv.request).is_some() {
                     return check_path(&tv.install_path(), check_symlink);
                 }
                 // Embedded-aube lock graphs are part of the physical install

@@ -2133,6 +2133,13 @@ any of these. For Python use [`_.python.venv`](/lang/python.html#automatic-virtu
 
 `mise projects` lists these directories and removes those of projects that no
 longer exist.
+
+A tool can override the setting with an `install_scope` option of its own:
+
+```toml
+[tools]
+node = { version = "22", install_scope = "packages" }
+```
 """
 enum = [
   { value = "user", description = "install into the user's data directory, shared by every project" },

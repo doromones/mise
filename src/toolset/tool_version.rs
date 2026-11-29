@@ -828,7 +828,7 @@ impl ToolVersion {
         // `install_scope = "project"` keeps a project's tools in the project: the
         // project copy is the answer even when the user's data dir has the version.
         if !matches!(&self.request, ToolRequest::Path { .. })
-            && let Some(dir) = crate::toolset::project_installs::installs_dir(self.request.source())
+            && let Some(dir) = crate::toolset::project_installs::request_installs_dir(&self.request)
         {
             return dir.join(self.ba().tool_dir_name()).join(self.tv_pathname());
         }
@@ -1294,7 +1294,7 @@ impl ToolVersion {
                 && !should_filter_installed_versions
                 && let Some(v) = backend.latest_installed_version(None)?.filter(|v| {
                     crate::toolset::project_installs::has_version(
-                        request.source(),
+                        &request,
                         &backend.ba().tool_dir_name(),
                         v,
                     )
@@ -1336,7 +1336,7 @@ impl ToolVersion {
                 && let Some(unresolved) = backend.unresolved_latest_version()
                 && backend.list_installed_versions().contains(&unresolved)
                 && crate::toolset::project_installs::has_version(
-                    request.source(),
+                    &request,
                     &backend.ba().tool_dir_name(),
                     &unresolved,
                 )
@@ -1365,7 +1365,7 @@ impl ToolVersion {
             let mut matches = backend.list_installed_versions_matching(&v);
             matches.retain(|m| {
                 crate::toolset::project_installs::has_version(
-                    request.source(),
+                    &request,
                     &backend.ba().tool_dir_name(),
                     m,
                 )
@@ -1421,7 +1421,7 @@ impl ToolVersion {
                 let mut installed_versions = backend.list_installed_versions();
                 installed_versions.retain(|m| {
                     crate::toolset::project_installs::has_version(
-                        request.source(),
+                        &request,
                         &backend.ba().tool_dir_name(),
                         m,
                     )
@@ -1675,7 +1675,7 @@ impl ToolVersion {
                 .iter()
                 .rfind(|m| {
                     crate::toolset::project_installs::has_version(
-                        request.source(),
+                        &request,
                         &backend.ba().tool_dir_name(),
                         m,
                     )
