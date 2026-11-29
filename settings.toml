@@ -2116,6 +2116,8 @@ A tool named on the command line (`mise install node@22`, `mise use node@22`)
 or in a `MISE_<TOOL>_VERSION` variable installs into the current project.
 Tools declared in the global or system config keep installing into the shared
 installs directory. `project` is ignored with `install_layout = "identity"`.
+The downloaded archive of a project install stays in the cache, so the next
+project that installs the same version does not download it again.
 
 With `packages`, tools stay shared and only what is installed into them is kept
 per project, in `~/.local/share/mise/projects/<name>-<hash>/packages/<tool>/<version>`.

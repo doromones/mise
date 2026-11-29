@@ -3689,9 +3689,19 @@ fn remove_system_install_with_sudo(tv: &ToolVersion, install_path: &Path) -> eyr
     Ok(false)
 }
 
+/// Whether the downloaded archive of `tv` stays after it installs. Besides
+/// `always_keep_download`, a project install (`install_scope = "project"`) keeps
+/// it, so the next project that installs the same version takes it from the cache
+/// instead of downloading it again. Only the archive is shared: an installed copy
+/// can hold packages installed into it.
+pub(crate) fn keeps_download(tv: &ToolVersion) -> bool {
+    Settings::get().always_keep_download
+        || crate::toolset::project_installs::request_installs_dir(&tv.request).is_some()
+}
+
 fn make_install_dirs(tv: &ToolVersion) -> eyre::Result<()> {
     let _ = remove_all_with_warning(tv.install_path());
-    if !Settings::get().always_keep_download {
+    if !keeps_download(tv) {
         let download_path = tv.download_path();
         if let Err(err) = crate::http::cleanup_download_dir(&download_path) {
             debug!(
@@ -6805,7 +6815,7 @@ pub trait Backend: Debug + Send + Sync {
         // The download and cache belong to the version, not to one copy of it, so they
         // stay while the user's or the system copy of the same version is still there.
         if !other_copy {
-            if !Settings::get().always_keep_download {
+            if !keeps_download(tv) {
                 rmdir(&tv.download_path())?;
             }
             rmdir(&tv.cache_path())?;
@@ -6945,7 +6955,7 @@ pub trait Backend: Debug + Send + Sync {
         }
     }
     fn cleanup_install_dirs(&self, tv: &ToolVersion) {
-        if !Settings::get().always_keep_download {
+        if !keeps_download(tv) {
             let download_path = tv.download_path();
             if let Err(err) = crate::http::cleanup_download_dir(&download_path) {
                 debug!(
