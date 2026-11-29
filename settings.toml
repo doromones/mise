@@ -2092,33 +2092,34 @@ type = "String"
 
 [install_scope]
 default = "user"
-description = "Where tools declared in project config files are installed: the user's data directory or the project itself."
+description = "Where tools declared in project config files are installed: shared by every project, or separately for each project."
 docs = """
-With `project`, a tool declared in a project's config file installs into
-`.mise/installs` under that file's [config root](/configuration.html), and mise
-looks for it only there. Two projects that pin the same version then each get
-their own copy, so packages installed into a tool (`npm install -g`,
-`gem install`, `pip install`) do not leak between them.
+With `project`, a tool declared in a project's config file installs into a
+directory of its own for that project, and mise looks for it only there. Two
+projects that pin the same version then each get their own copy, so packages
+installed into a tool (`npm install -g`, `gem install`, `pip install`) do not
+leak between them.
 
 ```toml
 [settings]
 install_scope = "project"
 ```
 
+A project's installs live in the data directory, at
+`~/.local/share/mise/projects/<name>-<hash>/installs`, where `<name>` is the
+name of the project's [config root](/configuration.html) and `<hash>` comes from
+its full path. Nothing is written into the project itself. Moving or renaming the
+project starts a new directory; `mise prune` removes the installs of projects
+whose directory no longer exists.
+
 A tool named on the command line (`mise install node@22`, `mise use node@22`)
 or in a `MISE_<TOOL>_VERSION` variable installs into the current project.
-Tools declared in the global or system config keep installing into the user's
-data directory. Add `.mise/installs/` to the project's `.gitignore`.
-
-Only a trusted project gets its own installs (see [`mise trust`](/cli/trust.html)):
-a repository can commit files under `.mise/installs`, so for config mise has not
-been told to trust, such as a `.tool-versions` file, tools keep installing into
-the user's data directory. The setting is ignored with
-`install_layout = "identity"`.
+Tools declared in the global or system config keep installing into the shared
+installs directory. The setting is ignored with `install_layout = "identity"`.
 """
 enum = [
   { value = "user", description = "install into the user's data directory, shared by every project" },
-  { value = "project", description = "install a project's tools into `.mise/installs` in that project" },
+  { value = "project", description = "install a project's tools into a directory of their own for that project" },
 ]
 env = "MISE_INSTALL_SCOPE"
 type = "String"

@@ -160,6 +160,17 @@ impl Prune {
     }
 
     fn prune_configs(&self) -> Result<()> {
+        for dir in crate::toolset::project_installs::prune_orphans(self.is_dry_run())? {
+            let dryrun = if self.is_dry_run() {
+                format!(" {}", style("[dryrun]").bold())
+            } else {
+                String::new()
+            };
+            info!(
+                "removed installs of a project that no longer exists: {}{dryrun}",
+                display_path(&dir)
+            );
+        }
         if self.is_dry_run() {
             info!("pruned configuration links {}", style("[dryrun]").bold());
         } else {

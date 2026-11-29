@@ -1,22 +1,26 @@
 //! `install_scope = "project"`: tools declared in a project's config file install
-//! into `.mise/installs` under that file's config root instead of the user's data
+//! into a directory of their own for that project instead of the shared installs
 //! directory, and are looked up only there.
 //!
-//! Only trusted config gets a project installs directory. A directory in a project
-//! can be committed to its repository, so for config mise has not been told to
-//! trust (a `.tool-versions` file needs no trust to be read), what lies there could
-//! run in place of the tool; such tools keep the user's data directory.
+//! A project's installs live in the user's data directory, at
+//! `projects/<name>-<hash>/installs`, where `<name>` is the config root's directory
+//! name and `<hash>` comes from its full path. Nothing is written into the project
+//! itself, so a repository cannot ship files that mise would take for an install.
+//! Each project directory records the config root it belongs to in `root`, which
+//! `mise prune` reads to remove the installs of projects that no longer exist.
 
 use std::path::{Path, PathBuf};
 
+use eyre::Result;
+
+use crate::config::config_file::ConfigFile;
 use crate::config::config_file::config_root::config_root;
-use crate::config::config_file::{ConfigFile, is_trusted};
 use crate::config::provenance::{ConfigFileScope, ConfigProvenance};
 use crate::config::{Config, Settings};
 use crate::toolset::tool_source::ToolSource;
 
-/// The directory below a project's config root that holds its installs.
-const PROJECT_INSTALLS_SUBDIR: &str = ".mise/installs";
+/// The file in a project's directory that names its config root.
+const ROOT_FILE: &str = "root";
 
 /// Whether `install_scope` asks for project installs. The identity layout names
 /// install directories by more than the version, which project installs do not
@@ -34,25 +38,42 @@ pub(crate) fn enabled() -> bool {
     true
 }
 
+/// The directory that holds every project's installs.
+fn projects_dir() -> PathBuf {
+    crate::dirs::DATA.join("projects")
+}
+
+/// The directory of the project whose config root is `root`.
+fn project_dir(root: &Path) -> PathBuf {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let name: String = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let hash = crate::hash::hash_sha256_to_str(&root.to_string_lossy());
+    projects_dir().join(format!("{name}-{}", &hash[..8]))
+}
+
 /// The installs directory of the project whose config root is `root`.
 pub(crate) fn installs_dir_for_root(root: &Path) -> PathBuf {
-    root.join(PROJECT_INSTALLS_SUBDIR)
+    project_dir(root).join("installs")
 }
 
-/// The installs directory of the config file at `path`, if it is a trusted project
-/// config file.
-fn installs_dir_for_file(path: &Path) -> Option<PathBuf> {
-    (ConfigProvenance::from_path(path).scope() == ConfigFileScope::Project && is_trusted(path))
-        .then(|| installs_dir_for_root(&config_root(path)))
-}
-
-/// The installs directory for a tool that `source` declares, when it belongs in a
-/// project: a trusted project config file installs into its own config root. A tool
-/// named on the command line or in a `MISE_<TOOL>_VERSION` variable belongs to the
-/// current project, so `mise use node@22` installs where the config it writes will
-/// look, provided a config file of that project is trusted. Global and system
-/// config, and tool stubs, keep the user's data directory.
-pub fn installs_dir(source: &ToolSource) -> Option<PathBuf> {
+/// The config root of the project a tool that `source` declares belongs to: a
+/// project config file's own config root. A tool named on the command line or in a
+/// `MISE_<TOOL>_VERSION` variable belongs to the current project, so
+/// `mise use node@22` installs where the config it writes will look. Global and
+/// system config, and tool stubs, belong to no project.
+fn project_root_of(source: &ToolSource) -> Option<PathBuf> {
     if !enabled() {
         return None;
     }
@@ -60,21 +81,62 @@ pub fn installs_dir(source: &ToolSource) -> Option<PathBuf> {
         ToolSource::ToolVersions(path)
         | ToolSource::MiseToml(path)
         | ToolSource::MiseTomlDaemon(path)
-        | ToolSource::IdiomaticVersionFile(path) => installs_dir_for_file(path),
+        | ToolSource::IdiomaticVersionFile(path) => (ConfigProvenance::from_path(path).scope()
+            == ConfigFileScope::Project)
+            .then(|| config_root(path)),
         ToolSource::Argument | ToolSource::Environment(..) => {
-            let config = Config::maybe_get()?;
-            let root = config.project_root.as_ref()?;
-            config
-                .config_files
-                .keys()
-                .any(|path| &config_root(path) == root && installs_dir_for_file(path).is_some())
-                .then(|| installs_dir_for_root(root))
+            Config::maybe_get().and_then(|config| config.project_root.clone())
         }
         ToolSource::ToolStub(_) | ToolSource::Unknown => None,
     }
 }
 
-/// The installs directories of the trusted project config files in `config_files`.
+/// The installs directory for a tool that `source` declares, when it belongs to a
+/// project.
+pub fn installs_dir(source: &ToolSource) -> Option<PathBuf> {
+    project_root_of(source).map(|root| installs_dir_for_root(&root))
+}
+
+/// [`installs_dir`] for a tool about to be installed: the project directory
+/// records which config root it belongs to.
+pub(crate) fn install_target(source: &ToolSource) -> Result<Option<PathBuf>> {
+    let Some(root) = project_root_of(source) else {
+        return Ok(None);
+    };
+    let dir = project_dir(&root);
+    let root_file = dir.join(ROOT_FILE);
+    if !root_file.exists() {
+        crate::file::create_dir_all(&dir)?;
+        let root = root.canonicalize().unwrap_or(root);
+        crate::file::write(&root_file, root.to_string_lossy().as_bytes())?;
+    }
+    Ok(Some(dir.join("installs")))
+}
+
+/// Remove the installs of projects whose config root is gone, or only list them
+/// with `dry_run`. Returns the project directories concerned.
+pub fn prune_orphans(dry_run: bool) -> Result<Vec<PathBuf>> {
+    let mut orphans = vec![];
+    let Ok(entries) = std::fs::read_dir(projects_dir()) else {
+        return Ok(orphans);
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Ok(root) = std::fs::read_to_string(dir.join(ROOT_FILE)) else {
+            continue;
+        };
+        if Path::new(root.trim()).is_dir() {
+            continue;
+        }
+        if !dry_run {
+            crate::file::remove_all(&dir)?;
+        }
+        orphans.push(dir);
+    }
+    Ok(orphans)
+}
+
+/// The installs directories of the project config files in `config_files`.
 fn dirs_of<'a>(
     config_files: impl IntoIterator<Item = &'a std::sync::Arc<dyn ConfigFile>>,
 ) -> Vec<PathBuf> {
@@ -83,10 +145,12 @@ fn dirs_of<'a>(
     }
     let mut dirs: Vec<PathBuf> = vec![];
     for cf in config_files {
-        if let Some(dir) = installs_dir_for_file(cf.get_path())
-            && !dirs.contains(&dir)
-        {
-            dirs.push(dir);
+        let path = cf.get_path();
+        if ConfigProvenance::from_path(path).scope() == ConfigFileScope::Project {
+            let dir = installs_dir_for_root(&config_root(path));
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
         }
     }
     dirs

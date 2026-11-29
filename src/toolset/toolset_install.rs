@@ -970,15 +970,15 @@ impl Toolset {
             tv.request.lockfile_owner_source(),
             tv.request.options().opts.contains_key("checksum"),
         );
-        let install_dir = opts
-            .install_dir
-            .clone()
-            .or_else(|| crate::toolset::project_installs::installs_dir(tr.source()))
-            .or_else(|| {
-                opts.scoped_install_dirs
-                    .then(|| scope_installs_dir(tr))
-                    .flatten()
-            });
+        let install_dir = match opts.install_dir.clone() {
+            Some(dir) => Some(dir),
+            None => crate::toolset::project_installs::install_target(tr.source())?,
+        }
+        .or_else(|| {
+            opts.scoped_install_dirs
+                .then(|| scope_installs_dir(tr))
+                .flatten()
+        });
         if let Some(dir) = &install_dir {
             let tool_dir_name = tv.ba().tool_dir_name();
             tv.install_path = Some(dir.join(tool_dir_name).join(tv.tv_pathname()));

@@ -2535,7 +2535,7 @@
         },
         "install_scope": {
           "default": "user",
-          "description": "Where tools declared in project config files are installed: the user's data directory or the project itself.",
+          "description": "Where tools declared in project config files are installed: shared by every project, or separately for each project.",
           "type": "string",
           "enum": ["user", "project"]
         },
