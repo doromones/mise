@@ -64,6 +64,13 @@ GEM_HOME = "/from-env"
 EOF
 assert "mise env -s bash | grep GEM_HOME" "export GEM_HOME=/from-env"
 
+# prune removes package directories of a version the project no longer uses.
+mkdir -p "$A_PROJECT/packages/node/21.0.0/bin"
+assert_contains "mise prune --tools --dry-run 2>&1" "packages/node/21.0.0"
+mise prune --tools
+assert "test ! -e '$A_PROJECT/packages/node/21.0.0' && echo removed" removed
+assert_directory_exists "$A_NODE"
+
 # mise projects lists the directories; prune removes a project that is gone.
 assert_contains "mise projects ls" "$(basename "$A_PROJECT")"
 cd ..

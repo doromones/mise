@@ -212,6 +212,101 @@ pub(crate) fn all_package_bin_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// The version directories of live projects (installs and packages) that no
+/// request of the project's config asks for. A project whose config cannot be
+/// loaded keeps everything: not being able to tell is never "unused". A request
+/// that is not a plain version or prefix (an alias, `latest`, a `ref:`) keeps
+/// every version of its tool, and a prefix keeps every version it matches.
+pub async fn unused_versions(config: &std::sync::Arc<Config>) -> Vec<PathBuf> {
+    let mut unused = vec![];
+    for project in list_projects() {
+        if project.meta.roots.is_empty() || project.is_orphan() {
+            continue;
+        }
+        let Some(requests) = requests_of(config, &project).await else {
+            continue;
+        };
+        for kind in ["installs", "packages"] {
+            let Ok(tools) = std::fs::read_dir(project.dir.join(kind)) else {
+                continue;
+            };
+            for tool in tools.flatten() {
+                let tool_name = tool.file_name().to_string_lossy().to_string();
+                if tool_name.starts_with('.') {
+                    continue;
+                }
+                let wanted = requests.get(&tool_name);
+                if wanted.is_some_and(|r| r.iter().any(|r| !is_plain_version(r))) {
+                    continue;
+                }
+                let Ok(versions) = std::fs::read_dir(tool.path()) else {
+                    continue;
+                };
+                for version in versions.flatten() {
+                    let name = version.file_name().to_string_lossy().to_string();
+                    let is_dir = version.file_type().is_ok_and(|t| t.is_dir());
+                    if name.starts_with('.') || !is_dir {
+                        continue;
+                    }
+                    let keep = wanted.is_some_and(|r| r.iter().any(|r| matches(&name, r)));
+                    if !keep {
+                        unused.push(version.path());
+                    }
+                }
+            }
+        }
+    }
+    unused
+}
+
+/// The requested versions by tool directory name, across the project's roots.
+async fn requests_of(
+    config: &std::sync::Arc<Config>,
+    project: &Project,
+) -> Option<std::collections::HashMap<String, Vec<String>>> {
+    let mut requests: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for root in project.meta.roots.iter().filter(|root| root.is_dir()) {
+        let root_config = match crate::daemons::glue::config_for_root(config, root).await {
+            Ok(c) => c,
+            Err(err) => {
+                debug!("keeping project {}: {err:#}", project.id());
+                return None;
+            }
+        };
+        let trs = match root_config.get_tool_request_set().await {
+            Ok(trs) => trs,
+            Err(err) => {
+                debug!("keeping project {}: {err:#}", project.id());
+                return None;
+            }
+        };
+        for (ba, trs, _) in trs.iter() {
+            requests
+                .entry(ba.tool_dir_name())
+                .or_default()
+                .extend(trs.iter().map(|tr| tr.version()));
+        }
+    }
+    Some(requests)
+}
+
+/// Whether `request` names a version by its leading characters, as `22`,
+/// `22.11.0` or `1.2-rc1` do.
+fn is_plain_version(request: &str) -> bool {
+    request.starts_with(|c: char| c.is_ascii_digit())
+        && request.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
+}
+
+/// Whether the installed version directory `name` is what `request` asks for:
+/// the version itself, or a version below the prefix `request`. A private suffix
+/// after `~` (a lock-graph identity) is not part of the version.
+fn matches(name: &str, request: &str) -> bool {
+    let version = name.split('~').next().unwrap_or(name);
+    version == request
+        || version.starts_with(&format!("{request}."))
+        || version.starts_with(&format!("{request}-"))
+}
+
 /// The projects none of whose roots exists any more.
 pub fn orphans() -> Vec<Project> {
     list_projects()

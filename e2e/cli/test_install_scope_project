@@ -89,6 +89,20 @@ bin_path = "archive/bin"
 EOF
 assert "mise where http:scoped@1" "$PROJECT_INSTALL"
 
+# prune removes a version the project's config no longer asks for and keeps the
+# one it does.
+mise install http:scoped@1.0.2
+assert_directory_exists "$PROJECT_DIR/installs/http-scoped/1.0.2"
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+$TOOL
+EOF
+mise prune --tools
+assert "test ! -e '$PROJECT_DIR/installs/http-scoped/1.0.2' && echo removed" removed
+assert_directory_exists "$PROJECT_INSTALL"
+
 # Another project gets a directory of its own. A reshim from elsewhere keeps the
 # shims of tools installed only in a project; once the project is gone, prune
 # names it and `mise projects prune` removes it.

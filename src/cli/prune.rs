@@ -137,6 +137,18 @@ impl Prune {
             let explain = self.is_dry_run().then_some(&needed);
             // The shim directory to rebuild follows the installs directory the
             // removed versions were in.
+            // Versions a live project's config no longer asks for, in its own
+            // installs and packages.
+            if !self.system && self.installed_tool.is_none() {
+                for dir in crate::toolset::project_installs::unused_versions(&config).await {
+                    if self.is_dry_run() {
+                        info!("{} {}", display_path(&dir), style("[dryrun]").bold());
+                    } else {
+                        crate::file::remove_all(&dir)?;
+                        info!("removed {}", display_path(&dir));
+                    }
+                }
+            }
             let removed_paths = delete(
                 &config,
                 self.is_dry_run(),
