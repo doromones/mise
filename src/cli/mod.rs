@@ -95,6 +95,7 @@ mod outdated;
 mod packslip;
 mod patrons;
 mod plugins;
+mod projects;
 pub(crate) mod prune;
 mod publish_system_install;
 mod registry;
@@ -382,6 +383,7 @@ pub(crate) enum Commands {
     Patrons(patrons::Patrons),
     Plugins(plugins::Plugins),
     Deps(deps::Deps),
+    Projects(projects::Projects),
     Prune(prune::Prune),
     #[usage(name = "__publish-system-install", hide = true)]
     PublishSystemInstall(publish_system_install::PublishSystemInstall),
@@ -586,6 +588,7 @@ impl Commands {
             Self::Patrons(cmd) => Box::pin(cmd.run()),
             Self::Plugins(cmd) => Box::pin(cmd.run()),
             Self::Deps(cmd) => Box::pin(cmd.run()),
+            Self::Projects(cmd) => Box::pin(cmd.run()),
             Self::Prune(cmd) => Box::pin(cmd.run()),
             Self::PublishSystemInstall(cmd) => Box::pin(async move { cmd.run() }),
             Self::Registry(cmd) => Box::pin(cmd.run()),

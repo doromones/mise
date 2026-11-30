@@ -825,6 +825,13 @@ impl ToolVersion {
         if let Some(p) = &self.install_path {
             return p.clone();
         }
+        // `install_scope = "project"` keeps a project's tools in the project: the
+        // project copy is the answer even when the user's data dir has the version.
+        if !matches!(&self.request, ToolRequest::Path { .. })
+            && let Some(dir) = crate::toolset::project_installs::request_installs_dir(&self.request)
+        {
+            return dir.join(self.ba().tool_dir_name()).join(self.tv_pathname());
+        }
         // The identity layout names the directory by what is installed, so it is
         // resolved before (and instead of) the legacy `<short>/<version>` path.
         if let Some(located) = crate::install_layout::resolver::locate(self) {
@@ -858,7 +865,12 @@ impl ToolVersion {
         let path = if matches!(&self.request, ToolRequest::Path { .. }) {
             path
         } else {
-            env::find_in_shared_installs(path, &self.ba().tool_dir_name(), &pathname)
+            crate::toolset::project_installs::find_in_shared_installs(
+                &self.request,
+                path,
+                &self.ba().tool_dir_name(),
+                &pathname,
+            )
         };
 
         // Only cache the resolved path if it actually exists on disk. Otherwise
@@ -890,7 +902,12 @@ impl ToolVersion {
             return self.install_path();
         };
         let path = self.ba().installs_path().join(&pathname);
-        let path = env::find_in_shared_installs(path, &self.ba().tool_dir_name(), &pathname);
+        let path = crate::toolset::project_installs::find_in_shared_installs(
+            &self.request,
+            path,
+            &self.ba().tool_dir_name(),
+            &pathname,
+        );
         // The link stands in for this installation only while it names it: a
         // `latest` link skips prereleases, and any link is stale during an
         // upgrade until runtime symlinks are rebuilt.
@@ -1285,7 +1302,7 @@ impl ToolVersion {
         if v == "latest" {
             if !opts.latest_versions
                 && !should_filter_installed_versions
-                && let Some(v) = backend.latest_installed_version(None)?
+                && let Some(v) = latest_installed_for(&backend, &request)?
             {
                 return Ok(Self::from_installed(request, v));
             }
@@ -1322,6 +1339,11 @@ impl ToolVersion {
             if is_offline
                 && let Some(unresolved) = backend.unresolved_latest_version()
                 && backend.list_installed_versions().contains(&unresolved)
+                && crate::toolset::project_installs::has_version(
+                    &request,
+                    &backend.ba().tool_dir_name(),
+                    &unresolved,
+                )
             {
                 return Ok(Self::from_installed(request, unresolved));
             }
@@ -1343,8 +1365,17 @@ impl ToolVersion {
             )
             .await);
         }
-        let installed_matches =
-            (!opts.latest_versions).then(|| backend.list_installed_versions_matching(&v));
+        let installed_matches = (!opts.latest_versions).then(|| {
+            let mut matches = backend.list_installed_versions_matching(&v);
+            matches.retain(|m| {
+                crate::toolset::project_installs::has_version(
+                    &request,
+                    &backend.ba().tool_dir_name(),
+                    m,
+                )
+            });
+            matches
+        });
         if installed_matches
             .as_ref()
             .is_some_and(|matches| matches.contains(&v))
@@ -1391,7 +1422,14 @@ impl ToolVersion {
         ) && crate::semver::is_npm_semver_range_query(&v)
         {
             if !opts.latest_versions && !should_filter_installed_versions {
-                let installed_versions = backend.list_installed_versions();
+                let mut installed_versions = backend.list_installed_versions();
+                installed_versions.retain(|m| {
+                    crate::toolset::project_installs::has_version(
+                        &request,
+                        &backend.ba().tool_dir_name(),
+                        m,
+                    )
+                });
                 if let Some(matches) =
                     crate::semver::npm_semver_range_filter(&installed_versions, &v)
                     && let Some(v) = matches.last()
@@ -1589,7 +1627,12 @@ impl ToolVersion {
         if v == "latest" && opts.offline {
             let pathname = request.version().replace([':', '/'], "-");
             let path = backend.ba().installs_path().join(&pathname);
-            let path = env::find_in_shared_installs(path, &backend.ba().tool_dir_name(), &pathname);
+            let path = crate::toolset::project_installs::find_in_shared_installs(
+                &request,
+                path,
+                &backend.ba().tool_dir_name(),
+                &pathname,
+            );
             if let Ok(Some(target)) = crate::file::resolve_symlink(&path)
                 && target.starts_with("./")
                 && let Some(version) = target.file_name().map(|v| v.to_string_lossy().to_string())
@@ -1636,7 +1679,16 @@ impl ToolVersion {
             && !prefer_offline;
         if !opts.latest_versions
             && !should_filter_installed_versions
-            && let Some(v) = backend.list_installed_versions_matching(prefix).last()
+            && let Some(v) = backend
+                .list_installed_versions_matching(prefix)
+                .iter()
+                .rfind(|m| {
+                    crate::toolset::project_installs::has_version(
+                        &request,
+                        &backend.ba().tool_dir_name(),
+                        m,
+                    )
+                })
         {
             return Ok(Self::from_installed(request, v.to_string()));
         }
@@ -2055,6 +2107,21 @@ fn is_mise_managed_symlink_target(target: &Path) -> bool {
         || env::shared_install_dirs()
             .iter()
             .any(|root| target.starts_with(normalize_path_components(root)))
+}
+
+/// The latest installed version that `request` sees. A project's tool takes the
+/// latest of the versions installed in the project, in the order the backend
+/// lists them; `latest_installed_version` reads only one installs directory.
+fn latest_installed_for(backend: &ABackend, request: &ToolRequest) -> Result<Option<String>> {
+    let tool_dir_name = backend.ba().tool_dir_name();
+    let sees = |v: &str| crate::toolset::project_installs::has_version(request, &tool_dir_name, v);
+    if crate::toolset::project_installs::request_installs_dir(request).is_some() {
+        return Ok(backend
+            .list_installed_versions_matching("latest")
+            .into_iter()
+            .rfind(|v| sees(v)));
+    }
+    Ok(backend.latest_installed_version(None)?.filter(|v| sees(v)))
 }
 
 fn normalize_path_components(path: &Path) -> PathBuf {

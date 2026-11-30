@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# install_scope = "project" installs a project's tools into a directory of their
+# own for that project, under $MISE_DATA_DIR/projects, even when the shared
+# installs directory already has the version.
+
+FIXTURES="$TMPDIR/install-scope-fixtures"
+USER_INSTALLS="$MISE_DATA_DIR/installs"
+PROJECTS="$MISE_DATA_DIR/projects"
+
+mkdir -p "$FIXTURES/archive/bin"
+cat >"$FIXTURES/archive/bin/scoped" <<'EOF'
+#!/usr/bin/env bash
+echo scoped-ok
+EOF
+chmod +x "$FIXTURES/archive/bin/scoped"
+tar czf "$FIXTURES/scoped.tar.gz" -C "$FIXTURES" archive
+
+start_http_server --dir "$FIXTURES"
+
+TOOL="[tools.\"http:scoped\"]
+version = \"1.0.0\"
+url = \"http://127.0.0.1:$HTTP_PORT/scoped.tar.gz\"
+bin_path = \"archive/bin\""
+
+# Without the setting the tool goes to the user's installs, as before.
+cat >mise.toml <<EOF
+$TOOL
+EOF
+mise install
+assert_directory_exists "$USER_INSTALLS/http-scoped/1.0.0"
+assert "test ! -e '$PROJECTS' && echo missing" missing
+
+# With it, the project gets its own copy although the user's copy exists.
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+$TOOL
+EOF
+mise install
+PROJECT_DIR="$(echo "$PROJECTS/$(basename "$PWD")"-*)"
+PROJECT_INSTALL="$PROJECT_DIR/installs/http-scoped/1.0.0"
+assert_directory_exists "$PROJECT_INSTALL"
+assert_contains "cat '$PROJECT_DIR/project.toml'" "$(pwd -P)"
+assert "test ! -e .mise && echo missing" missing
+assert "mise where http:scoped" "$PROJECT_INSTALL"
+assert_contains "mise x -- scoped" scoped-ok
+assert_contains "mise ls http:scoped" "(project)"
+
+# A subdirectory belongs to the same project.
+mkdir -p sub
+assert "mise -C sub where http:scoped" "$PROJECT_INSTALL"
+
+# Uninstalling here removes the project's copy and keeps the user's.
+mise uninstall http:scoped@1.0.0
+assert "test ! -e '$PROJECT_INSTALL' && echo removed" removed
+assert_directory_exists "$USER_INSTALLS/http-scoped/1.0.0"
+
+# Running the tool installs it into the project again.
+assert_contains "mise x -- scoped" scoped-ok
+assert_directory_exists "$PROJECT_INSTALL"
+
+# Tools from the global config keep using the user's installs.
+mkdir -p "$MISE_CONFIG_DIR"
+cat >"$MISE_CONFIG_DIR/config.toml" <<EOF
+[tools."http:global-scoped"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+mise install
+assert_directory_exists "$USER_INSTALLS/http-global-scoped/1.0.0"
+assert "test ! -e '$PROJECT_DIR/installs/http-global-scoped' && echo missing" missing
+
+# `mise use -g` here writes the global config, so it installs where that config
+# looks: the user's installs.
+mise use -g "http:global-use[url=http://127.0.0.1:$HTTP_PORT/scoped.tar.gz,bin_path=archive/bin]@1.0.0"
+assert_directory_exists "$USER_INSTALLS/http-global-use/1.0.0"
+assert "test ! -e '$PROJECT_DIR/installs/http-global-use' && echo missing" missing
+
+# A tool of the global config never takes a project's copy of its version.
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+[tools."http:moved"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+mise install
+assert_directory_exists "$PROJECT_DIR/installs/http-moved/1.0.0"
+cat >>"$MISE_CONFIG_DIR/config.toml" <<EOF
+
+[tools."http:moved"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+$TOOL
+EOF
+assert_not_contains "mise where http:moved 2>&1 || true" "$PROJECT_DIR"
+
+# A fuzzy version resolves to the project's copy, not to a newer one in the
+# user's installs.
+mkdir -p "$USER_INSTALLS/http-scoped/1.0.1/archive/bin"
+cp "$FIXTURES/archive/bin/scoped" "$USER_INSTALLS/http-scoped/1.0.1/archive/bin/"
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+[tools."http:scoped"]
+version = "1"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+assert "mise where http:scoped@1" "$PROJECT_INSTALL"
+
+# prune removes a version the project's config no longer asks for and keeps the
+# one it does.
+mise install http:scoped@1.0.2
+assert_directory_exists "$PROJECT_DIR/installs/http-scoped/1.0.2"
+cat >mise.toml <<EOF
+[settings]
+install_scope = "project"
+
+$TOOL
+EOF
+mise prune --tools
+assert "test ! -e '$PROJECT_DIR/installs/http-scoped/1.0.2' && echo removed" removed
+assert_directory_exists "$PROJECT_INSTALL"
+
+# A tool's own install_scope option puts it in the project without the setting.
+OPT="$TMPDIR/opt"
+mkdir -p "$OPT"
+cat >"$OPT/mise.toml" <<EOF
+[tools."http:scoped"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+install_scope = "project"
+EOF
+mise -C "$OPT" install
+OPT_DIR="$(echo "$PROJECTS/opt"-*)"
+assert "mise -C '$OPT' where http:scoped" "$OPT_DIR/installs/http-scoped/1.0.0"
+
+# Another project gets a directory of its own. A reshim from elsewhere keeps the
+# shims of tools installed only in a project; once the project is gone, prune
+# names it and `mise projects prune` removes it.
+OTHER="$TMPDIR/other"
+mkdir -p "$OTHER"
+cat >"$OTHER/mise.toml" <<EOF
+[settings]
+install_scope = "project"
+
+[tools."http:other-only"]
+version = "1.0.0"
+url = "http://127.0.0.1:$HTTP_PORT/scoped.tar.gz"
+bin_path = "archive/bin"
+EOF
+mise -C "$OTHER" install
+OTHER_DIR="$(echo "$PROJECTS/other"-*)"
+assert_directory_exists "$OTHER_DIR/installs/http-other-only/1.0.0"
+mise reshim
+assert "test -e '$MISE_DATA_DIR/shims/scoped' && echo kept" kept
+
+# The shim of a tool installed only in another project names the tool: outside a
+# project no version is set, and a project that asks for it installs its own copy.
+mkdir -p "$FIXTURES/lone/bin"
+printf '#!/usr/bin/env bash\necho lone-ok\n' >"$FIXTURES/lone/bin/lone"
+chmod +x "$FIXTURES/lone/bin/lone"
+tar czf "$FIXTURES/lone.tar.gz" -C "$FIXTURES" lone
+LONE="[tools.\"http:lone\"]
+version = \"1.0.0\"
+url = \"http://127.0.0.1:$HTTP_PORT/lone.tar.gz\"
+bin_path = \"lone/bin\""
+cat >>"$OTHER/mise.toml" <<EOF
+
+$LONE
+EOF
+mise -C "$OTHER" install
+mise reshim
+mkdir -p "$TMPDIR/no-project"
+assert_fail_contains "cd '$TMPDIR/no-project' && '$MISE_DATA_DIR/shims/lone'" "No version is set for shim: lone"
+THIRD="$TMPDIR/third"
+mkdir -p "$THIRD"
+cat >"$THIRD/mise.toml" <<EOF
+[settings]
+install_scope = "project"
+
+$LONE
+EOF
+assert "cd '$THIRD' && '$MISE_DATA_DIR/shims/lone'" lone-ok
+assert_directory_exists "$(echo "$PROJECTS/third"-*)/installs/http-lone/1.0.0"
+rm -rf "$THIRD"
+rm -rf "$OTHER"
+assert_contains "mise prune --configs 2>&1" "$(basename "$OTHER_DIR")"
+assert_directory_exists "$OTHER_DIR"
+mise projects prune --yes
+assert "test ! -e '$OTHER_DIR' && echo removed" removed
+assert_directory_exists "$PROJECT_INSTALL"

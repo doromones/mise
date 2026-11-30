@@ -2533,6 +2533,21 @@
           "type": "string",
           "enum": ["legacy", "identity"]
         },
+        "install_scope": {
+          "default": "user",
+          "description": "Whether tools, or only the packages installed into them, are kept separately for each project.",
+          "type": "string",
+          "enum": ["user", "project", "packages"]
+        },
+        "install_scope_id": {
+          "description": "The name of the per-project directory of `install_scope`, instead of one derived from the project's path.",
+          "type": "string"
+        },
+        "install_scope_worktrees": {
+          "default": false,
+          "description": "Let the git worktrees of one repository share their `install_scope` directory.",
+          "type": "boolean"
+        },
         "ipv4_only": {
           "default": false,
           "description": "Connect to remote hosts over IPv4 only.",
@@ -4864,6 +4879,11 @@
                       }
                     }
                   ]
+                },
+                "install_scope": {
+                  "description": "overrides the install_scope setting for this tool: user, project or packages",
+                  "type": "string",
+                  "enum": ["user", "project", "packages"]
                 },
                 "lazy": {
                   "description": "defer installation until one of the tool's bootstrap shims is invoked",

@@ -905,6 +905,7 @@ async fn resolve_version_status(
             let label = match category {
                 env::InstallPathCategory::System => "system",
                 env::InstallPathCategory::Shared => "shared",
+                env::InstallPathCategory::Project => "project",
                 _ => unreachable!(),
             };
             return VersionStatus::Shared(tv.display_version().to_string(), active, label);

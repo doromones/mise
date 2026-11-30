@@ -1417,11 +1417,57 @@ fn windows_env_key_eq(left: &str, right: &str) -> bool {
     }
 }
 
+/// Project install directories (`install_scope = "project"`) of the loaded config,
+/// searched like the shared install directories.
+static PROJECT_INSTALL_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+/// Replace the project install directories searched after the shared ones.
+pub fn set_project_install_dirs(dirs: Vec<PathBuf>) {
+    *PROJECT_INSTALL_DIRS.write().unwrap() = dirs;
+}
+
+/// The project install directories currently searched.
+pub fn project_install_dirs() -> Vec<PathBuf> {
+    PROJECT_INSTALL_DIRS.read().unwrap().clone()
+}
+
+/// Remove project install directories that [`add_project_install_dirs`] added,
+/// keeping every other one.
+pub fn remove_project_install_dirs(dirs: &[PathBuf]) {
+    PROJECT_INSTALL_DIRS
+        .write()
+        .unwrap()
+        .retain(|dir| !dirs.contains(dir));
+}
+
+/// Add project install directories, keeping those already set.
+pub fn add_project_install_dirs(dirs: Vec<PathBuf>) {
+    let mut current = PROJECT_INSTALL_DIRS.write().unwrap();
+    for dir in dirs {
+        if !current.contains(&dir) {
+            current.push(dir);
+        }
+    }
+}
+
 /// Returns the list of shared install directories to search.
 /// Includes the system installs dir (`MISE_SYSTEM_DATA_DIR/installs`) plus any
-/// user-configured dirs from Settings (config files) or the environment variable.
+/// user-configured dirs from Settings (config files) or the environment variable,
+/// then the registered project install directories.
 /// The user's primary install dir is NOT included here — it is checked separately.
 pub fn shared_install_dirs() -> Vec<PathBuf> {
+    let mut result = shared_install_dirs_outside_projects();
+    for dir in PROJECT_INSTALL_DIRS.read().unwrap().iter() {
+        if !result.contains(dir) {
+            result.push(dir.clone());
+        }
+    }
+    result
+}
+
+/// [`shared_install_dirs`] without the project install directories: where a
+/// request that belongs to no project may find its tool.
+pub fn shared_install_dirs_outside_projects() -> Vec<PathBuf> {
     let user_dirs = if let std::result::Result::Ok(settings) = Settings::try_get()
         && let Some(ref dirs) = settings.shared_install_dirs
         && !dirs.is_empty()
@@ -1450,6 +1496,13 @@ pub fn install_path_category(path: &Path) -> InstallPathCategory {
         .unwrap_or_else(|_| MISE_SYSTEM_INSTALLS_DIR.clone());
     if system_installs != *MISE_INSTALLS_DIR && path.starts_with(system_installs) {
         InstallPathCategory::System
+    } else if PROJECT_INSTALL_DIRS
+        .read()
+        .unwrap()
+        .iter()
+        .any(|d| path.starts_with(d))
+    {
+        InstallPathCategory::Project
     } else if shared_install_dirs().iter().any(|d| path.starts_with(d)) {
         InstallPathCategory::Shared
     } else {
@@ -1465,6 +1518,8 @@ pub enum InstallPathCategory {
     System,
     /// User-configured shared dir
     Shared,
+    /// A project's own installs (`install_scope = "project"`)
+    Project,
 }
 
 /// Look up a tool version in shared install directories.
@@ -1476,8 +1531,32 @@ pub fn find_in_shared_installs(
     tool_dir_name: &str,
     pathname: &str,
 ) -> PathBuf {
+    find_in_install_dirs(primary_path, tool_dir_name, pathname, shared_install_dirs())
+}
+
+/// [`find_in_shared_installs`] for a request that belongs to no project: a copy in a
+/// project's own installs is that project's, not a shared one.
+pub fn find_in_shared_installs_outside_projects(
+    primary_path: PathBuf,
+    tool_dir_name: &str,
+    pathname: &str,
+) -> PathBuf {
+    find_in_install_dirs(
+        primary_path,
+        tool_dir_name,
+        pathname,
+        shared_install_dirs_outside_projects(),
+    )
+}
+
+fn find_in_install_dirs(
+    primary_path: PathBuf,
+    tool_dir_name: &str,
+    pathname: &str,
+    dirs: Vec<PathBuf>,
+) -> PathBuf {
     if !primary_path.exists() {
-        for shared_dir in shared_install_dirs() {
+        for shared_dir in dirs {
             let shared_path = shared_dir.join(tool_dir_name).join(pathname);
             if shared_path.exists() {
                 return shared_path;

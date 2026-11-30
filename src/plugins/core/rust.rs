@@ -1124,7 +1124,12 @@ impl Backend for RustPlugin {
 
     async fn list_bin_paths(&self, config: &Arc<Config>, tv: &ToolVersion) -> Result<Vec<PathBuf>> {
         let runtime = RustRuntime::resolve_recorded_for_tool_version(config, tv).await?;
-        runtime.bin_paths(&dirs::DATA.join("rust-proxies"))
+        let mut paths = runtime.bin_paths(&dirs::DATA.join("rust-proxies"))?;
+        paths.extend(crate::toolset::project_packages::bin_paths(
+            crate::toolset::project_packages::Kind::Rust,
+            tv,
+        ));
+        Ok(paths)
     }
 
     async fn exec_env(
@@ -1133,7 +1138,12 @@ impl Backend for RustPlugin {
         _ts: &Toolset,
         tv: &ToolVersion,
     ) -> Result<BTreeMap<String, String>> {
-        Ok(rustup_env(&RustHomes::resolve(config).await?, &tv.version))
+        let mut env = rustup_env(&RustHomes::resolve(config).await?, &tv.version);
+        env.extend(crate::toolset::project_packages::env(
+            crate::toolset::project_packages::Kind::Rust,
+            tv,
+        ));
+        Ok(env)
     }
 
     async fn outdated_info(

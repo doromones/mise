@@ -970,7 +970,11 @@ impl Toolset {
             tv.request.lockfile_owner_source(),
             tv.request.options().opts.contains_key("checksum"),
         );
-        let install_dir = opts.install_dir.clone().or_else(|| {
+        let install_dir = match opts.install_dir.clone() {
+            Some(dir) => Some(dir),
+            None => crate::toolset::project_installs::install_target(tr)?,
+        }
+        .or_else(|| {
             opts.scoped_install_dirs
                 .then(|| scope_installs_dir(tr))
                 .flatten()
@@ -1118,7 +1122,12 @@ impl Toolset {
         // Also check backends that are requested but not currently active.
         // This handles the case where a user has tool@v1 globally and tool@v2 locally (not installed)
         // When looking for a bin provided by the tool, we check if any installed version provides it
-        let all_installed = self.list_installed_versions(config).await?;
+        // Copies in other projects (`install_scope = "project"`) tell which backend provides
+        // the bin too; only this lookup sees them, the install below goes where it belongs.
+        // An empty toolset lists them as they are on disk: this one would stand its
+        // missing version in for another project's installed copy of it.
+        let all_projects = crate::shims::AllProjectInstalls::search();
+        let all_installed = Toolset::default().list_installed_versions(config).await?;
         for (backend, _versions) in self.list_versions_by_plugin() {
             // Skip if we already found this backend
             if plugins.contains(&backend) {
@@ -1138,6 +1147,7 @@ impl Toolset {
                 }
             }
         }
+        drop(all_projects);
 
         // Install missing versions for backends that provide this bin
         for plugin in plugins {

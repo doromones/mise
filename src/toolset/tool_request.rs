@@ -14,7 +14,6 @@ use crate::backend::backend_type::BackendType;
 use crate::backend::platform_target::PlatformTarget;
 use crate::config::config_file::config_root;
 use crate::dirs;
-use crate::env;
 use crate::lockfile::LockfileTool;
 use crate::path::PathExt;
 use crate::runtime_symlinks::is_runtime_symlink;
@@ -386,6 +385,11 @@ impl ToolRequest {
         self.resolved_options().effective().clone()
     }
 
+    /// The `install_scope` option of this request, which overrides the setting.
+    pub(crate) fn install_scope(&self) -> Option<&str> {
+        self.resolved_options().effective().get("install_scope")
+    }
+
     /// Whether this request's `lazy = true` may claim command names: bootstrap shims, the
     /// shim farms on PATH, and an install when one of those commands runs. Like `[wrappers]`,
     /// that hands commands such as `git` to whatever the config names, so safe mode honours it
@@ -686,6 +690,25 @@ impl ToolRequest {
     }
 
     pub(crate) fn install_path(&self, config: &Config) -> Option<PathBuf> {
+        // A project's tool (`install_scope = "project"`) is installed only in the
+        // project; one that belongs to no project is never found in a project's.
+        let project_dir = crate::toolset::project_installs::request_installs_dir(self);
+        let installs_path = |backend: &BackendArg| match &project_dir {
+            Some(dir) => dir.join(backend.tool_dir_name()),
+            None => backend.installs_path().to_path_buf(),
+        };
+        let shared = |path: PathBuf, backend: &BackendArg, pathname: &str| {
+            if project_dir.is_some() {
+                path
+            } else {
+                crate::toolset::project_installs::find_in_shared_installs(
+                    self,
+                    path,
+                    &backend.tool_dir_name(),
+                    pathname,
+                )
+            }
+        };
         match self {
             Self::Version {
                 backend, version, ..
@@ -695,12 +718,8 @@ impl ToolRequest {
                 if !crate::file::is_safe_relative_path(version) {
                     return None;
                 }
-                let path = backend.installs_path().join(version);
-                Some(env::find_in_shared_installs(
-                    path,
-                    &backend.tool_dir_name(),
-                    version,
-                ))
+                let path = installs_path(backend).join(version);
+                Some(shared(path, backend, version))
             }
             Self::Ref {
                 backend,
@@ -709,12 +728,8 @@ impl ToolRequest {
                 ..
             } => {
                 let pathname = format!("{ref_type}-{ref_}");
-                let path = backend.installs_path().join(&pathname);
-                Some(env::find_in_shared_installs(
-                    path,
-                    &backend.tool_dir_name(),
-                    &pathname,
-                ))
+                let path = installs_path(backend).join(&pathname);
+                Some(shared(path, backend, &pathname))
             }
             Self::Sub {
                 backend,
@@ -731,18 +746,14 @@ impl ToolRequest {
                     let pathname = version_sub(&v, sub.as_str())
                         .inspect_err(|e| warn!("ToolRequest.version_sub: {e:#}"))
                         .ok()?;
-                    let path = backend.installs_path().join(&pathname);
-                    Some(env::find_in_shared_installs(
-                        path,
-                        &backend.tool_dir_name(),
-                        &pathname,
-                    ))
+                    let path = installs_path(backend).join(&pathname);
+                    Some(shared(path, backend, &pathname))
                 }),
             Self::Prefix {
                 backend, prefix, ..
             } => {
                 // Check primary install path first
-                let found = match file::ls(backend.installs_path()) {
+                let found = match file::ls(installs_path(backend)) {
                     Ok(installs) => installs
                         .iter()
                         .find(|p| {
@@ -754,8 +765,13 @@ impl ToolRequest {
                 };
                 // Fall back to shared install directories
                 found.or_else(|| {
+                    if project_dir.is_some() {
+                        return None;
+                    }
                     let tool_dir_name = backend.tool_dir_name();
-                    for shared_dir in env::shared_install_dirs().iter() {
+                    for shared_dir in
+                        crate::toolset::project_installs::shared_install_dirs_for(self).iter()
+                    {
                         let shared_tool_dir = shared_dir.join(&tool_dir_name);
                         if let Ok(installs) = file::ls(&shared_tool_dir)
                             && let Some(p) = installs.iter().find(|p| {

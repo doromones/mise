@@ -128,16 +128,27 @@ impl Prune {
                 running,
             } = scan_prunable(&config, tools, scope).await?;
             explain_running(&running);
-            let has_work = !to_delete.is_empty();
+            // Versions a live project's config no longer selects, in its own installs.
+            let project_unused = if !self.system && self.installed_tool.is_none() {
+                crate::toolset::project_installs::unused_versions(&config).await
+            } else {
+                vec![]
+            };
+            let has_work = !to_delete.is_empty() || !project_unused.is_empty();
             if self.system && has_work {
                 warn!(
                     "mise only knows the config files your user has loaded; other users must reinstall a removed version they still use"
                 );
             }
             let explain = self.is_dry_run().then_some(&needed);
+            let mut removed_project_paths = delete_project_installs(
+                project_unused,
+                self.is_dry_run(),
+                UnavailableConfirmation::Error,
+            )?;
             // The shim directory to rebuild follows the installs directory the
             // removed versions were in.
-            let removed_paths = delete(
+            let mut removed_paths = delete(
                 &config,
                 self.is_dry_run(),
                 to_delete,
@@ -145,6 +156,7 @@ impl Prune {
                 UnavailableConfirmation::Error,
             )
             .await?;
+            removed_paths.append(&mut removed_project_paths);
             if self.dry_run_code && has_work {
                 return Err(exit::request(1));
             }
@@ -160,6 +172,22 @@ impl Prune {
     }
 
     fn prune_configs(&self) -> Result<()> {
+        // A project directory can hold packages the user installed, and a root can
+        // be missing only because its volume is not mounted, so prune names orphans
+        // and leaves removing them to `mise projects prune`.
+        for project in crate::toolset::project_installs::orphans() {
+            warn!(
+                "project {} no longer exists (was {}); remove its installs with `mise projects prune`",
+                project.id(),
+                project
+                    .meta
+                    .roots
+                    .iter()
+                    .map(display_path)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         if self.is_dry_run() {
             info!("pruned configuration links {}", style("[dryrun]").bold());
         } else {
@@ -246,6 +274,41 @@ async fn scan_prunable(
 enum UnavailableConfirmation {
     Error,
     Decline,
+}
+
+/// Removes the project install directories `dirs`, asking about each one as
+/// [`delete`] does, and returns those removed.
+fn delete_project_installs(
+    dirs: Vec<PathBuf>,
+    dry_run: bool,
+    unavailable: UnavailableConfirmation,
+) -> Result<Vec<PathBuf>> {
+    if dry_run {
+        for dir in &dirs {
+            info!("{} {}", display_path(dir), style("[dryrun]").bold());
+        }
+        return Ok(vec![]);
+    }
+    let mut confirmed = Vec::with_capacity(dirs.len());
+    for dir in dirs {
+        if Settings::get().yes {
+            confirmed.push(dir);
+            continue;
+        }
+        match prompt::confirm_with_all(format!("remove {} ?", display_path(&dir)))? {
+            Confirmation::Yes => confirmed.push(dir),
+            Confirmation::No | Confirmation::Unanswered => {}
+            Confirmation::Unavailable if unavailable == UnavailableConfirmation::Decline => {}
+            Confirmation::Unavailable => eyre::bail!(
+                "mise prune requires confirmation but there was nobody to ask; pass --yes to prune non-interactively"
+            ),
+        }
+    }
+    for dir in &confirmed {
+        crate::file::remove_all(dir)?;
+        info!("removed {}", display_path(dir));
+    }
+    Ok(confirmed)
 }
 
 /// Confirms and removes the supplied versions according to the caller's prompt policy.

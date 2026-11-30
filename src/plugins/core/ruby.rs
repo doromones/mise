@@ -1009,11 +1009,29 @@ impl Backend for RubyPlugin {
         &self,
         _config: &Arc<Config>,
         _ts: &Toolset,
-        _tv: &ToolVersion,
+        tv: &ToolVersion,
     ) -> eyre::Result<BTreeMap<String, String>> {
-        let map = BTreeMap::new();
         // No modification to RUBYLIB
-        Ok(map)
+        Ok(crate::toolset::project_packages::env(
+            crate::toolset::project_packages::Kind::Ruby,
+            tv,
+        ))
+    }
+
+    async fn list_bin_paths(
+        &self,
+        _config: &Arc<Config>,
+        tv: &ToolVersion,
+    ) -> eyre::Result<Vec<PathBuf>> {
+        if let ToolRequest::System { .. } = tv.request {
+            return Ok(vec![]);
+        }
+        let mut paths = vec![tv.runtime_path().join("bin")];
+        paths.extend(crate::toolset::project_packages::bin_paths(
+            crate::toolset::project_packages::Kind::Ruby,
+            tv,
+        ));
+        Ok(paths)
     }
 
     fn resolve_lockfile_options(
