@@ -32,6 +32,10 @@ EOF
 done
 assert "$(pre one)" "export NPM_CONFIG_PREFIX=$PROJECTS/.._shared_app/packages/node/22.0.0"
 assert "$(pre two)" "$(prefix one)"
+# The package manager creates the directory; then both roots are recorded.
+mkdir -p "$PROJECTS/.._shared_app/packages/node/22.0.0"
+prefix one >/dev/null
+prefix two >/dev/null
 assert_contains "cat '$PROJECTS/.._shared_app/project.toml'" "one"
 assert_contains "cat '$PROJECTS/.._shared_app/project.toml'" "two"
 

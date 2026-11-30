@@ -2015,20 +2015,34 @@ fn shim_scope_contains_request(scope: ShimScope, request: &crate::toolset::ToolR
 }
 
 /// Searches the installs of every project, not only the loaded config's, until
-/// dropped.
-struct AllProjectInstalls(Vec<PathBuf>);
+/// dropped. Only listings of unknown source look there: a request that belongs to
+/// no project never takes a project's copy, and a project's request looks only in
+/// its own directory. Dropping removes only the directories this added, so one
+/// that a config load registered meanwhile stays, and forgets the install state
+/// read while they were searched.
+pub struct AllProjectInstalls(Vec<PathBuf>);
 
 impl AllProjectInstalls {
-    fn search() -> Self {
+    pub fn search() -> Self {
         let registered = env::project_install_dirs();
-        env::add_project_install_dirs(crate::toolset::project_installs::all_installs_dirs());
-        Self(registered)
+        let added: Vec<PathBuf> = crate::toolset::project_installs::all_installs_dirs()
+            .into_iter()
+            .filter(|dir| !registered.contains(dir))
+            .collect();
+        if !added.is_empty() {
+            env::add_project_install_dirs(added.clone());
+            crate::toolset::install_state::reset_tools();
+        }
+        Self(added)
     }
 }
 
 impl Drop for AllProjectInstalls {
     fn drop(&mut self) {
-        env::set_project_install_dirs(std::mem::take(&mut self.0));
+        if !self.0.is_empty() {
+            env::remove_project_install_dirs(&self.0);
+            crate::toolset::install_state::reset_tools();
+        }
     }
 }
 
@@ -2376,6 +2390,18 @@ pub async fn err_no_version_set(
     bin_name: &str,
     tvs: Vec<ToolVersion>,
 ) -> Result<PathBuf> {
+    // A tool installed only in another project (`install_scope = "project"`) still names
+    // what the shim is for, as a copy in the user's installs would.
+    let tvs = if tvs.is_empty() {
+        let _all_projects = AllProjectInstalls::search();
+        // Not this toolset's listing: it stands this config's missing version in for
+        // another project's installed copy of it.
+        Toolset::default()
+            .list_rtvs_with_bin(config, bin_name)
+            .await?
+    } else {
+        tvs
+    };
     if tvs.is_empty() {
         // A shim left over from an older version: the configured tool may now ship the
         // executable under another name, which is more useful to say than "invalid shim".
@@ -2386,6 +2412,9 @@ pub async fn err_no_version_set(
             return Err(eyre!(
                 reentered_wrapper_message(config, &ts, bin_name).await
             ));
+        }
+        if let Some(msg) = other_project_package_message(bin_name) {
+            return Err(eyre!(msg));
         }
         bail!(
             "{bin_name} is not a valid shim. This likely means you uninstalled a tool and the shim does not point to anything. Run `mise use <TOOL>` to reinstall the tool."
@@ -2423,6 +2452,25 @@ pub async fn err_no_version_set(
         msg.push_str("Install all missing tools with: mise install\n");
         Err(eyre!(msg.trim().to_string()))
     }
+}
+
+/// A package executable (`install_scope = "packages"`) runs only in the projects that installed it,
+/// so its shim elsewhere is not left over from an uninstalled tool.
+fn other_project_package_message(bin_name: &str) -> Option<String> {
+    let projects = crate::toolset::project_installs::projects_with_package_bin(bin_name);
+    if projects.is_empty() {
+        return None;
+    }
+    let names = projects
+        .iter()
+        .map(|project| match project.meta.roots.as_slice() {
+            [] => project.id(),
+            roots => roots.iter().map(display_path).join(", "),
+        })
+        .join(", ");
+    Some(format!(
+        "{bin_name} is a package installed only in another project ({names}) with install_scope = \"packages\". Install it in this project to run it here."
+    ))
 }
 
 /// Why a wrapped command has nothing to run once its wrapper's command calls it again.

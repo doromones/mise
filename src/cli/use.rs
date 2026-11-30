@@ -347,7 +347,13 @@ impl Use {
                             resolve_options.use_locked_version = false;
                         }
                         let mut tvr = tvr;
-                        if Settings::get().generate_lockfiles() {
+                        // Under `install_scope = "project"` the request installs where the
+                        // config it is written to looks: `--global` into the user's data
+                        // dir, `--path` into that file's project.
+                        if Settings::get().generate_lockfiles()
+                            || crate::toolset::project_installs::request_installs_dir(&tvr)
+                                .is_some()
+                        {
                             tvr.set_source(cf.source());
                         }
                         if target.has_options() {

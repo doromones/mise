@@ -28,8 +28,11 @@ done
 
 cd a
 assert_contains "mise env -s bash" "NPM_CONFIG_PREFIX="
-A_PROJECT="$(echo "$PROJECTS/a"-*)"
-A_NODE="$A_PROJECT/packages/node/22.0.0"
+A_NODE="$(mise env -s bash | sed -n 's/^export NPM_CONFIG_PREFIX=//p')"
+A_PROJECT="${A_NODE%/packages/node/22.0.0}"
+assert_contains "echo '$A_PROJECT'" "$PROJECTS/a-"
+# Reading the env creates nothing: the package manager creates the directory.
+assert "test ! -e '$A_PROJECT' && echo not-created" not-created
 assert "mise env -s bash | grep NPM_CONFIG_PREFIX" "export NPM_CONFIG_PREFIX=$A_NODE"
 assert "mise env -s bash | grep GEM_HOME" "export GEM_HOME=$A_PROJECT/packages/ruby/3.3.0"
 assert_contains "mise env -s bash | grep GEM_PATH" "$MISE_DATA_DIR/installs/ruby/3.3.0/lib/ruby/gems/3.3.0"
@@ -44,15 +47,22 @@ assert "mise x -- pkg-a" pkg-from-a
 mise reshim
 assert "$MISE_DATA_DIR/shims/pkg-a" pkg-from-a
 
+# The project's root is recorded once its directory exists.
+assert_contains "cat '$A_PROJECT/project.toml'" "$(pwd -P)"
+
 # Project b has its own directory and does not see a's package.
 cd ../b
 assert_not_contains "mise env -s bash | grep NPM_CONFIG_PREFIX" "$A_NODE"
 assert_fail "mise x -- pkg-a"
+B_NODE="$(mise env -s bash | sed -n 's/^export NPM_CONFIG_PREFIX=//p')"
+mkdir -p "$B_NODE"
+mise env -s bash >/dev/null
 
 # A reshim from b keeps a's shim.
 mise reshim
 assert_directory_exists "$MISE_DATA_DIR/shims"
 assert "test -e '$MISE_DATA_DIR/shims/pkg-a' && echo kept" kept
+assert_fail_contains "$MISE_DATA_DIR/shims/pkg-a" "pkg-a is a package installed only in another project"
 cd ../a
 
 # The shell's own value and [env] win.
@@ -64,11 +74,11 @@ GEM_HOME = "/from-env"
 EOF
 assert "mise env -s bash | grep GEM_HOME" "export GEM_HOME=/from-env"
 
-# prune removes package directories of a version the project no longer uses.
+# prune never removes packages: they are what the user installed.
 mkdir -p "$A_PROJECT/packages/node/21.0.0/bin"
-assert_contains "mise prune --tools --dry-run 2>&1" "packages/node/21.0.0"
+assert_not_contains "mise prune --tools --dry-run 2>&1" "packages/node/21.0.0"
 mise prune --tools
-assert "test ! -e '$A_PROJECT/packages/node/21.0.0' && echo removed" removed
+assert_directory_exists "$A_PROJECT/packages/node/21.0.0"
 assert_directory_exists "$A_NODE"
 
 # mise projects lists the directories; prune removes a project that is gone.
@@ -102,3 +112,21 @@ node = { version = "22.0.0", install_scope = "user" }
 EOF
 assert "mise -C c env -s bash | grep NPM_CONFIG_PREFIX || echo unset" unset
 
+# prune run from a project with install_scope = "project" goes by each tracked
+# project's own setting: a shared version that a packages project selects by a
+# prefix stays.
+mkdir -p "$MISE_DATA_DIR/installs/go/1.23.0/bin"
+mkdir -p d e
+cat >d/mise.toml <<EOF
+[settings]
+install_scope = "packages"
+
+[tools]
+go = "1.23"
+EOF
+cat >e/mise.toml <<EOF
+[settings]
+install_scope = "project"
+EOF
+mise -C d env -s bash >/dev/null
+assert_not_contains "mise -C e prune --tools --dry-run 2>&1" "go@1.23.0"

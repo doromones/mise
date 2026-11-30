@@ -26,25 +26,20 @@ pub(crate) enum Kind {
 /// Whether `install_scope` asks for project packages for `tv`: its own option,
 /// else the setting.
 fn enabled_for(tv: &ToolVersion) -> bool {
-    crate::toolset::project_installs::scope_of(tv.request.install_scope()) == "packages"
+    crate::toolset::project_installs::scope_of(tv.request.source(), tv.request.install_scope())
+        == "packages"
 }
 
-/// The package directory of `tv` in the current project, created with its project.
+/// The package directory of `tv` in the current project. Nothing is created: the
+/// package manager creates it on the first install, and the project's root is
+/// recorded once its directory exists. Env and PATH are read on every prompt, so
+/// visiting a directory leaves nothing behind.
 fn packages_dir(tv: &ToolVersion) -> Option<PathBuf> {
     if !enabled_for(tv) || matches!(tv.request, crate::toolset::ToolRequest::System { .. }) {
         return None;
     }
     let root = Config::maybe_get()?.project_root.clone()?;
-    let project = match crate::toolset::project_installs::ensure_project_dir(&root) {
-        Ok(dir) => dir,
-        Err(err) => {
-            warn!(
-                "failed to create the project directory for {}: {err:#}",
-                root.display()
-            );
-            return None;
-        }
-    };
+    let project = crate::toolset::project_installs::project_dir_recorded(&root);
     Some(
         project
             .join("packages")

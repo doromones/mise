@@ -129,14 +129,15 @@ impl Uninstall {
                     || !present.contains(&(tv.ba().short.clone(), tv.version.clone()))
             })
             .collect::<Vec<_>>();
-        // Under `install_scope = "project"` a version can be installed both in the
-        // user's data dir and in this project; a command run here means this project's.
-        // Under `install_scope = "project"` a version can be installed both in the
-        // user's data dir and in this project; a command run here means this
-        // project's copy of each version that has one.
-        let tool_versions = match crate::toolset::project_installs::installs_dir(
-            &crate::toolset::ToolSource::Argument,
-        ) {
+        // Under `install_scope = "project"` (the setting or a tool's own option) a
+        // version can be installed both in the user's data dir and in this project;
+        // a command run here means this project's copy of each version that has one.
+        let project_installs = config
+            .project_root
+            .as_deref()
+            .map(crate::toolset::project_installs::installs_dir_for_root)
+            .filter(|dir| dir.is_dir());
+        let tool_versions = match project_installs {
             Some(dir) if !self.all && !self.project => {
                 let key = |tv: &ToolVersion| (tv.ba().short.clone(), tv.version.clone());
                 let in_project: HashSet<(String, String)> = tool_versions

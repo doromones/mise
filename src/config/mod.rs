@@ -1679,6 +1679,9 @@ impl Config {
                 TRACKED_PARSES.lock().unwrap().insert(path, (stamp, parsed));
             }
         }
+        // A tracked project's tools go by its own `install_scope`, not by the
+        // settings of the project mise runs in.
+        crate::toolset::project_installs::record_scopes(&config_files.values().collect::<Vec<_>>());
         Ok(TrackedConfigFiles {
             files: config_files,
             unread,
